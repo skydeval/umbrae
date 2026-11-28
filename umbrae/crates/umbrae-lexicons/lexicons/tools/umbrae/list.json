@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "A hidden list of accounts. A personal list sits at a TID key in its owner's only-me space; a shared list is a tools.umbrae.listSpace space, with this record at key self. Never in a public repo.",
+      "description": "A hidden list of accounts, for moderation (mod) or curation (curate). Whoever applies a mod list chooses mute or block, in their listSubscription. block and mute are legacy purposes: they read as mod lists with that default action, and keep their purpose on edit. A personal list sits at a TID key in its owner's only-me space; a list may also live in a group, the owner's own community space or everyone space; a shared list is a tools.umbrae.listSpace space, with this record at key self. Never in a public repo.",
       "key": "any",
       "record": {
         "type": "object",
@@ -17,10 +17,12 @@
           "purpose": {
             "type": "string",
             "enum": [
+              "mod",
+              "curate",
               "block",
-              "mute",
-              "curate"
-            ]
+              "mute"
+            ],
+            "description": "mod or curate for new lists; block and mute are legacy."
           },
           "name": {
             "type": "string",
@@ -32,6 +34,16 @@
             "type": "string",
             "maxLength": 3000,
             "maxGraphemes": 300
+          },
+          "avatar": {
+            "type": "blob",
+            "accept": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "maxSize": 1000000,
+            "description": "Readable only where the list lives, by its readers."
           },
           "createdAt": {
             "type": "string",

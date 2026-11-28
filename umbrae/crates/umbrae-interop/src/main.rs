@@ -10,7 +10,7 @@
 //! to our own key, credential-use signatures, KEM key shares and MACs, the
 //! commit, the STAR archive and the operation log. Every check runs our
 //! code against the reference implementation's, in both directions.
-//! Then `umbrae_flow` runs the hidden-post, shared-list and followers
+//! Then `umbrae_flow` runs the hidden-post, shared-list, list-picture and followers
 //! flows with the `umbrae` crates,
 //! `labeler_flow` the private-labeler flow, `sync_flow` the
 //! `umbrae-sync` crate end to end, notifications included, and
@@ -841,6 +841,7 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     umbrae_flow::lists(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::followers(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::profile(pds, dir, report, &alice, &bob, &carol)?;
+    umbrae_flow::list_pictures(pds, dir, report)?;
     labeler_flow::run(pds, dir, report, &carol)?;
     sync_flow::run(pds, dir, report, &alice, &bob)?;
     community_flow::run(pds, dir, report)?;

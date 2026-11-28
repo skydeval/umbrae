@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "A subscription to a hidden list (a tools.umbrae.list in a tools.umbrae.space space), kept in the subscriber's only-me space. A mod list applies like the subscriber's own lists; a curate list reads as a feed. Shown only while the subscriber may still see the list.",
+      "description": "A subscription to a hidden list, kept in the subscriber's only-me space: a tools.umbrae.list in a tools.umbrae.space space, or the self record of a tools.umbrae.listSpace space. The owner applies their own list the same way. A mod list applies with this action; with none it applies nothing (a legacy block or mute list applies its default). A curate list reads as a feed. Matched by URI; shown only while the subscriber may still see the list.",
       "key": "tid",
       "record": {
         "type": "object",
@@ -16,6 +16,14 @@
           "list": {
             "type": "ref",
             "ref": "com.atproto.repo.strongRef"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "mute",
+              "block"
+            ],
+            "description": "How a mod list applies. Ignored for a curate list."
           },
           "createdAt": {
             "type": "string",

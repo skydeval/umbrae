@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-28
+
+Lists are moderation lists or curation lists, as on public lists: whoever applies a mod list chooses mute or block, in their own subscription. Lists can have a picture that only their readers see, and sharing a list with a community works through the community's app. Image fields accept webp.
+
+### Changed
+- **Breaking:** `List` gains `avatar: Option<BlobRef>`. Its fields are public and it's exhaustive, so code building it literally needs the field.
+- `tools.umbrae.list`'s `purpose` is `mod` or `curate` for new lists. Legacy `block` and `mute` still validate, as mod lists with that default action (`Purpose::Mod` is new; `Purpose::is_mod`, `Purpose::legacy_default`). A legacy list keeps its purpose on edit. 0.9.1 readers refuse a `mod` list, so update every client.
+- `tools.umbrae.listSubscription` may also name a shared list's `self` record (`tools.umbrae.listSpace`, by its authority). Subscribing still doesn't make anyone a member.
+- Image blobs accept `image/webp` alongside png and jpeg, everywhere Umbrae restricts an image: the list avatar, the profile's avatar, banner and link icons, the feed avatar, and the labeler profile's avatar and banner. Sizes are unchanged. Lexicons are republished with this release.
+- Docs: lists.md covers purposes, pictures and applying a mod list; communities.md covers sharing a list with a community, and the owner's own list after a removal.
+
+### Added
+- `tools.umbrae.list#avatar`: png, jpeg or webp, at most 1 MB, read through the list's space `getBlob` by its readers and never publicly.
+- `tools.umbrae.listSubscription#action`, `mute` or `block` (`ListSubscription::action`, `ListAction`). Any other value refuses the subscription. The owner applies their own list with one too.
+- `umbrae::list::list_action`: how a viewer applies a list. A curate list applies nothing; a mod list, the strongest `action` among the viewer's subscriptions to it, and nothing without one; a legacy list, its default for subscriptions without an `action`, and for its owner and its list-space members with no subscription. Subscriptions match by URI, ignoring the CID.
+- Interop coverage on both PDSes: a mod list with a picture in only-me, applied by the owner's own subscription; a shared list's picture read by a subscriber's credential, who mutes with it through a subscription to its `self`, and a non-subscriber refused; space `getBlob` scoped to its space; public `getBlob` refusing every picture; a writer's community list, entry and picture synced by the app with its own attestation, with no `checkAccess` on the writes, and a member's subscription applying it; a reader's list never served; after the owner's removal, the subscription granting nothing.
+
 ## [0.9.1] - 2026-11-28
 
 Private accounts keep their approved followers in the private space, so the serving app sees approvals and removals while the owner is offline, and approved followers no longer see each other.
@@ -288,7 +305,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/skydeval/umbrae/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/skydeval/umbrae/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/skydeval/umbrae/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/skydeval/umbrae/compare/v0.8.0...v0.8.1

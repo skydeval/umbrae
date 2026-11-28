@@ -607,6 +607,32 @@ mod tests {
             validate_record(&at(FOLLOWERS_SKEY, ALICE, PROFILE, "self"), &p),
             Ok(Some(Record::Profile(pr))) if pr.avatar.is_some()
         ));
+        // Images: png, jpeg or webp, at most 1 MB, for the avatar and banner.
+        let img = |mime: &str, size: i64| {
+            Value::Map(map(&[
+                ("$type", t("blob")),
+                ("ref", Value::Link(Cid::for_drisl(b"img"))),
+                ("mimeType", t(mime)),
+                ("size", Value::Integer(size)),
+            ]))
+        };
+        for field in ["avatar", "banner"] {
+            for (mime, size, ok) in [
+                ("image/png", 10, true),
+                ("image/jpeg", 10, true),
+                ("image/webp", 1_000_000, true),
+                ("image/gif", 10, false),
+                ("image/webp", 1_000_001, false),
+            ] {
+                let mut q = p.clone();
+                q.insert(field.into(), img(mime, size));
+                assert_eq!(
+                    validate_record(&at(FOLLOWERS_SKEY, ALICE, PROFILE, "self"), &q).is_ok(),
+                    ok,
+                    "{field} {mime} {size}"
+                );
+            }
+        }
         // One copy per audience: followers, a group, everyone.
         for uri in [
             at(GROUP, ALICE, PROFILE, "self"),
@@ -702,6 +728,23 @@ mod tests {
         let mut empty = p.clone();
         empty.insert("pronounSets".into(), Value::Array(vec![]));
         assert!(validate_record(&at_f, &empty).is_ok());
+        // A link icon may be webp; a gif is refused.
+        let icon_of = |mime: &str| {
+            Value::Map(map(&[
+                ("$type", t("blob")),
+                ("ref", Value::Link(Cid::for_drisl(b"ico"))),
+                ("mimeType", t(mime)),
+                ("size", Value::Integer(10)),
+            ]))
+        };
+        for (mime, ok) in [("image/webp", true), ("image/gif", false)] {
+            let mut q = p.clone();
+            q.insert(
+                "links".into(),
+                Value::Array(vec![link("https://example.com", None, Some(icon_of(mime)))]),
+            );
+            assert_eq!(validate_record(&at_f, &q).is_ok(), ok, "{mime}");
+        }
 
         let too_many_links = Value::Array(
             (0..=MAX_PROFILE_LINKS)

@@ -12,9 +12,11 @@
 //!   names who may send posts to it; posts in any member's space for the
 //!   same community name it in `feeds`.
 //! - `tools.umbrae.listSubscription`: in the subscriber's own only-me
-//!   space, naming a `tools.umbrae.list` in any Umbrae space.
+//!   space, naming a `tools.umbrae.list` in any Umbrae space or a list
+//!   space's `self`, with the `action` a mod list applies with.
 
 use crate::labeler::{blob, BlobRef};
+use crate::list::{is_shared_list, list_action, ListAction};
 use crate::validate::{
     datetime, mentions_space_uri, string, strong_ref, Invalid, StrongRef, Target,
 };
@@ -160,12 +162,16 @@ pub struct Feed {
     pub created_at: String,
 }
 
-/// A subscription to a hidden list.
+/// A subscription to a hidden list, the owner's own included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ListSubscription {
-    /// A `tools.umbrae.list` in a `tools.umbrae.space` space.
+    /// A `tools.umbrae.list` in a `tools.umbrae.space` space, or a list
+    /// space's `self` record. Matched by URI; the CID is ignored.
     pub list: StrongRef,
+    /// How a mod list applies. A mod list with none applies nothing; a
+    /// legacy list applies its default. Ignored for a curate list.
+    pub action: Option<ListAction>,
     pub created_at: String,
 }
 
@@ -215,14 +221,16 @@ pub(crate) fn list_subscription(
     let list = strong_ref(m.get("list"))?;
     match &list.target {
         Target::Hidden(u) if u.space().space_type() == SPACE_TYPE && u.collection() == LIST => {}
+        Target::Hidden(u) if is_shared_list(u) => {}
         _ => {
             return Err(Invalid(
-                "a list subscription names a tools.umbrae.list in an Umbrae space",
+                "a list subscription names a tools.umbrae.list in an Umbrae space, or a list space's self",
             ))
         }
     }
     Ok(ListSubscription {
         list,
+        action: list_action(m.get("action"))?,
         created_at: datetime(m, "createdAt")?,
     })
 }
@@ -422,5 +430,69 @@ mod tests {
         let mut leak = sub.clone();
         leak.insert("note".into(), t(&list.to_string()));
         assert!(validate_record(&uri, &leak).is_err());
+    }
+
+    #[test]
+    fn list_subscription_actions() {
+        let list = at(ALICE, GROUP, ALICE, LIST, RKEY);
+        let uri = at(BOB, SELF_RKEY, BOB, LIST_SUBSCRIPTION, RKEY2);
+        let sub = |list: &SpaceRecordUri, action: Option<&str>| {
+            let mut m = map(&[
+                ("$type", t(LIST_SUBSCRIPTION)),
+                ("list", sref(list)),
+                ("createdAt", t(NOW)),
+            ]);
+            if let Some(a) = action {
+                m.insert("action".into(), t(a));
+            }
+            m
+        };
+        let action = |m: &Map| match validate_record(&uri, m) {
+            Ok(Some(Record::ListSubscription(s))) => Ok(s.action),
+            other => Err(format!("{other:?}")),
+        };
+        assert_eq!(action(&sub(&list, None)), Ok(None));
+        assert_eq!(
+            action(&sub(&list, Some("mute"))),
+            Ok(Some(ListAction::Mute))
+        );
+        assert_eq!(
+            action(&sub(&list, Some("block"))),
+            Ok(Some(ListAction::Block))
+        );
+        for bad in ["hide", "Block", ""] {
+            assert!(action(&sub(&list, Some(bad))).is_err(), "{bad:?}");
+        }
+        let mut not_text = sub(&list, None);
+        not_text.insert("action".into(), Value::Bool(true));
+        assert!(action(&not_text).is_err());
+
+        // The owner's own list in their only-me.
+        let own = at(BOB, SELF_RKEY, BOB, LIST, RKEY);
+        assert_eq!(
+            action(&sub(&own, Some("block"))),
+            Ok(Some(ListAction::Block))
+        );
+
+        // A list space's self, by its authority: yes. Anything else in a
+        // list space: no.
+        let ls = |author: &str, coll: &str, rkey: &str, skey: &str| {
+            SpaceRef::new(ALICE, crate::LIST_SPACE_TYPE, skey)
+                .unwrap()
+                .record(author, coll, rkey)
+                .unwrap()
+        };
+        assert_eq!(
+            action(&sub(&ls(ALICE, LIST, SELF_RKEY, GROUP), Some("mute"))),
+            Ok(Some(ListAction::Mute))
+        );
+        for bad in [
+            ls(ALICE, LIST, RKEY, GROUP),
+            ls(BOB, LIST, SELF_RKEY, GROUP),
+            ls(ALICE, crate::LISTITEM, SELF_RKEY, GROUP),
+            ls(ALICE, LIST, SELF_RKEY, SELF_RKEY),
+        ] {
+            assert!(action(&sub(&bad, Some("mute"))).is_err(), "{bad}");
+        }
     }
 }

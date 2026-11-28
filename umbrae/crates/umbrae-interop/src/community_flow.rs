@@ -27,19 +27,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use umbrae::access::{can_view_record, can_view_repost, is_writer};
-use umbrae::community::{can_view_feed_post, referenced_post, ReferencedPost, Role};
+use umbrae::community::{
+    can_view_feed_post, can_view_list_subscription, referenced_post, ReferencedPost, Role,
+};
+use umbrae::list::{list_action, ListAction};
 use umbrae::placement::{like_space, quote_space, reply_space, repost_space};
 use umbrae::profile::{can_view_profile, AudienceSource};
 use umbrae::space::{
-    check_community_policy, check_policy, community_space, managed_policy, profile_space,
+    check_community_policy, check_policy, community_space, managed_policy, only_me_policy,
+    only_me_space, profile_space,
 };
 use umbrae::{SpaceState, Tri, ViewContext, SPACE_TYPE};
 use umbrae_core::didkey;
 use umbrae_core::policy::{MemberAccess, Policy};
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
-    community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, FEED, LIKE, POST,
-    PROFILE, REPOST, SELF_RKEY,
+    community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, FEED, LIKE, LIST,
+    LISTITEM, LIST_SUBSCRIPTION, POST, PROFILE, REPOST, SELF_RKEY,
 };
 
 /// The community's app, registered in the mock PLC.
@@ -847,6 +851,131 @@ pub(crate) fn run(
         },
     );
 
+    // Alice shares a mod list with the community: the list, an entry and
+    // a picture in her own space. The app syncs them with its attestation
+    // and serves the picture; Dan subscribes from his only-me with mute.
+    let n = ncalls();
+    let (blob, pic) = crate::umbrae_flow::upload_png(pds, &alice, "community")?;
+    let list_rkey = "3mbaaaaaaac2g";
+    let list_uri = a_space
+        .record(&alice.did, LIST, list_rkey)
+        .map_err(|e| e.to_string())?;
+    let list_cid = created(
+        write(
+            pds,
+            &a_space,
+            &alice,
+            LIST,
+            list_rkey,
+            json!({ "$type": LIST, "purpose": "mod", "name": "art spam", "avatar": blob, "createdAt": CREATED }),
+        ),
+        "alice's list",
+    )?;
+    created(
+        write(
+            pds,
+            &a_space,
+            &alice,
+            LISTITEM,
+            "3mbaaaaaaac2h",
+            json!({ "$type": LISTITEM, "subject": carol.did, "list": list_rkey, "createdAt": CREATED }),
+        ),
+        "alice's list entry",
+    )?;
+    let asked = calls_since(n).len();
+    let l_sync = app_sync(pds, dir, &a_space, &app_client, false)?;
+    let l_state = app_state(&a_space, &l_sync);
+    let shared = match record(&a_space, &l_sync, &list_uri) {
+        Some(Record::List(l)) => Some(l),
+        _ => None,
+    };
+    let entry = umbrae_records(&a_space, &l_sync).into_iter().any(|(u, r)| {
+        matches!(r, Ok(Some(Record::ListItem(i)))
+            if u.collection() == LISTITEM && i.subject == carol.did && i.list.as_deref() == Some(list_rkey))
+    });
+    let pic_get = crate::umbrae_flow::space_blob(pds, &a_space, &alice.did, &pic, &l_sync)?;
+    let public = pds.get(
+        "com.atproto.sync.getBlob",
+        &[("did", &alice.did), ("cid", &pic.to_string())],
+        &vec![],
+    )?;
+    let d_me = only_me_space(&dan.did).map_err(|e| e.to_string())?;
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": SELF_RKEY,
+            "policy": { "$type": "com.atproto.personalspace.policy" } }),
+        &dan.auth(),
+    )?
+    .ok("createSpace dan's only-me")?;
+    let sub_rkey = "3mbaaaaaaac2i";
+    created(
+        write(
+            pds,
+            &d_me,
+            &dan,
+            LIST_SUBSCRIPTION,
+            sub_rkey,
+            json!({ "$type": LIST_SUBSCRIPTION, "list": { "uri": list_uri.to_string(), "cid": list_cid },
+                "action": "mute", "createdAt": CREATED }),
+        ),
+        "dan's subscription",
+    )?;
+    let sub_uri = d_me
+        .record(&dan.did, LIST_SUBSCRIPTION, sub_rkey)
+        .map_err(|e| e.to_string())?;
+    let d_me_sync = sync(pds, dir, &d_me, &dan, None)?;
+    let sub = match record(&d_me, &d_me_sync, &sub_uri) {
+        Some(Record::ListSubscription(s)) => Some(s),
+        _ => None,
+    };
+    let d_me_state = SpaceState::new(d_me.clone(), Some(only_me_policy()));
+    report.check(
+        "community lists: Alice's mod list, its entry and picture in her space ask the app nothing; the app syncs them, serves the picture (never public), and Dan's subscription applies it as mute",
+        match (&shared, &sub, expect_refusal(&public, Some("BlobNotFound"))) {
+            (Some(l), Some(s), Ok(p))
+                if asked == 0
+                    && entry
+                    && l.avatar.as_ref().map(|a| a.cid) == Some(pic)
+                    && pic_get.status == 200
+                    && umbrae_core::cid::Cid::for_raw(&pic_get.body) == pic
+                    && can_view_list_subscription(Some(&dan.did), &sub_uri, s, &d_me_state, Some(&l_state), &Everyone)
+                    && !can_view_record(Some(&carol.did), &list_uri, &l_state, &Everyone)
+                    && list_action(&dan.did, &list_uri, l, [s], false) == Some(ListAction::Mute) =>
+            {
+                Ok(format!("mute; picture {} bytes; public {p}", pic_get.body.len()))
+            }
+            (l, s, p) => Err(format!(
+                "asked {asked}, entry {entry}, list {l:?}, sub {s:?}, public {p:?}, getBlob HTTP {} {}",
+                pic_get.status,
+                pic_get.error_name()
+            )),
+        },
+    );
+
+    // Dan, a reader, can't share a list: his PDS takes the write, but the
+    // app never syncs his space.
+    let dw = write(
+        pds,
+        &d_space,
+        &dan,
+        LIST,
+        "3mbaaaaaaac2j",
+        json!({ "$type": LIST, "purpose": "curate", "name": "dan's", "createdAt": CREATED }),
+    )?;
+    let n = ncalls();
+    let (r, _) = app_authorize(pds, &d_space, Some(&app_client.attest(&dan.did)), false)?;
+    let c = calls_since(n);
+    report.check(
+        "community lists: a reader's list in his own space is never served: the PDS takes it, the app refuses to sync",
+        match (expect_refusal(&r, Some("SpaceNotFound")), c.as_slice()) {
+            (Ok(s), [x]) if dw.status == 200 && x.answer == (false, false) => {
+                Ok(format!("write HTTP 200; {s}"))
+            }
+            (e, _) => Err(format!("write HTTP {}; {e:?}; calls {c:?}", dw.status)),
+        },
+    );
+    settle();
+
     // Alice is removed.
     let mut held = Held::new();
     removed(&mut held, &alice.did);
@@ -917,6 +1046,22 @@ pub(crate) fn run(
             Ok(format!("{} decisions", views.len()))
         } else {
             Err(format!("kept {kept}, {views:?}"))
+        },
+    );
+    // Her shared list goes with her: Dan's subscription names a list
+    // nobody can see, and grants nothing.
+    let list_now = app_state(&a_space, &l_sync);
+    report.check(
+        "community lists: after Alice's removal her list isn't served, and Dan's subscription to it grants nothing",
+        match &sub {
+            Some(s)
+                if !can_view_record(d, &list_uri, &list_now, &Everyone)
+                    && !can_view_list_subscription(Some(&dan.did), &sub_uri, s, &d_me_state, Some(&list_now), &Everyone)
+                    && can_view_list_subscription(Some(&dan.did), &sub_uri, s, &d_me_state, Some(&l_state), &Everyone) =>
+            {
+                Ok("not visible; the subscription grants nothing".into())
+            }
+            other => Err(format!("{other:?}")),
         },
     );
 

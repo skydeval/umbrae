@@ -60,8 +60,8 @@ pub use labeler::{
     ReasonGroup, ReasonStrings, RetiredKey,
 };
 pub use list::{
-    validate_list_record, Exemption, ExemptionKind, List, ListItem, ListRecord, ListRef, Purpose,
-    EXEMPTION_LABEL, EXEMPTION_LABELER, EXEMPTION_LIST,
+    validate_list_record, Exemption, ExemptionKind, List, ListAction, ListItem, ListRecord,
+    ListRef, Purpose, EXEMPTION_LABEL, EXEMPTION_LABELER, EXEMPTION_LIST,
 };
 pub use private::{validate_private_record, Approval, PrivatePost, PrivateRecord, Rule, Rules};
 pub use social::{

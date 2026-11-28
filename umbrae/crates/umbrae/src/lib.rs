@@ -14,6 +14,7 @@
 //! - [`community`]: communities, feeds, placeholders, legacy profile copies
 //!   and list subscriptions.
 //! - [`profile`]: the one hidden profile and the audiences it lists.
+//! - [`list`]: how a mod list applies: the action its subscription chooses.
 //! - [`labeler`]: private labelers: the space, its policy and readers,
 //!   label signatures, and which labels are in effect, in the labeler
 //!   space or in the subject's own space; and `!takedown`.
@@ -26,6 +27,7 @@
 pub mod access;
 pub mod community;
 pub mod labeler;
+pub mod list;
 pub mod placement;
 pub mod private;
 pub mod profile;

@@ -231,10 +231,19 @@ Moderators get the profile, its blobs and the audiences it's shown to. They're n
 ## Shareable lists
 
 - **Where a list lives:** a `tools.umbrae.list` and its `listitem`s may live in any audience space: only-me, a group, the owner's own space for a community, or the owner's everyone space. Its audience is that space's audience. Entries name their list by record key, in the same repo.
-- **Subscribing:** a subscription is `tools.umbrae.listSubscription {list, createdAt}` in the subscriber's only-me space. `can_view_list_subscription` shows it only to its owner, and only while they may still see the list. A list shared with a community resolves through the community's app.
-  - A subscribed mod list applies like the subscriber's own lists.
+- **Subscribing:** a subscription is `tools.umbrae.listSubscription {list, action?, createdAt}` in the subscriber's only-me space. `can_view_list_subscription` shows it only to its owner, and only while they may still see the list. A list shared with a community resolves through the community's app.
+  - A subscribed mod list applies with the subscription's `action`, `mute` or `block`, chosen by the subscriber ([Applying a mod list](lists.md#applying-a-mod-list)).
   - A subscribed curate list reads as a feed.
 - **Named sharing:** `tools.umbrae.listSpace` (named subscribers who can't see each other) stays for private sharing.
+
+### Sharing a list with a community
+
+- **Where:** the list and its items go in the owner's own community space. Its writer's client creates that space (`community_space`, `managed_policy`) if it doesn't exist yet, calls `registerSpace`, then writes the list and its items there.
+- **Only writers can share.** Only a writer's space is served (rule 3). A reader's PDS takes the write, but the app never syncs it, so clients hide the option for readers.
+- **Readers** are the community's members, through its app, the only reader:
+  - the app serves the list, its items and its picture to members through its own API, whose shape is the app's, as for posts and feeds. It fetches the picture with space `getBlob`, using its own sync credential;
+  - a member subscribes with a `listSubscription` in their own only-me, naming the list's at:space URI, and their client resolves it through the community's app.
+- **The owner's removal:** when the owner stops being a writer, the list stops being served, so subscriptions to it grant nothing. That includes the owner's own: a community space shows nothing while its authority isn't a writer. Clients keep personal mod lists in only-me.
 
 ## Moderation
 

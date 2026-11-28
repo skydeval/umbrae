@@ -13,7 +13,12 @@
 //!   record, except an exemption's `kind.list`: a public
 //!   `app.bsky.graph.list`, one of the owner's own personal lists, or a
 //!   shared list's `self` record.
+//! - A list is a mod list or a curate list ([`Purpose`]). Whoever applies a
+//!   mod list chooses mute or block ([`ListAction`]) in their own
+//!   `tools.umbrae.listSubscription`; `umbrae::list::list_action` resolves
+//!   it.
 
+use crate::labeler::{blob, BlobRef};
 use crate::validate::{datetime, mentions_space_uri, string, Invalid, PublicUri};
 use crate::{LIST, LISTITEM, LIST_SPACE_TYPE, SELF_RKEY, SPACE_TYPE};
 use std::collections::BTreeMap;
@@ -27,13 +32,42 @@ pub const EXEMPTION_LABELER: &str = "tools.umbrae.exemption#labeler";
 pub const EXEMPTION_LIST: &str = "tools.umbrae.exemption#list";
 const PUBLIC_LIST: &str = "app.bsky.graph.list";
 
-/// What a list is for.
+/// What a list is for. New lists are `Mod` or `Curate`; `Block` and `Mute`
+/// are legacy: mod lists whose default action is that value, kept on edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Purpose {
+    /// Legacy: a mod list that blocks by default.
     Block,
+    /// Legacy: a mod list that mutes by default.
     Mute,
     Curate,
+    /// A moderation list: whoever applies it chooses mute or block.
+    Mod,
+}
+
+impl Purpose {
+    /// Whether this is a moderation list, legacy or not.
+    pub fn is_mod(self) -> bool {
+        matches!(self, Purpose::Mod | Purpose::Block | Purpose::Mute)
+    }
+
+    /// A legacy list's default action: `Block` or `Mute` for those, `None`
+    /// for `Mod` and `Curate`.
+    pub fn legacy_default(self) -> Option<ListAction> {
+        match self {
+            Purpose::Block => Some(ListAction::Block),
+            Purpose::Mute => Some(ListAction::Mute),
+            _ => None,
+        }
+    }
+}
+
+/// How a mod list applies to whoever applies it. `Block` is the stronger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ListAction {
+    Mute,
+    Block,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +75,9 @@ pub struct List {
     pub purpose: Purpose,
     pub name: String,
     pub description: Option<String>,
+    /// The list's picture: png, jpeg or webp, at most 1 MB. Readable only
+    /// where the list lives, through that space's `getBlob`.
+    pub avatar: Option<BlobRef>,
     pub created_at: String,
 }
 
@@ -67,7 +104,7 @@ pub enum ExemptionKind {
     Label { labeler: String, val: String },
     /// Ignore every label from one labeler on the subject.
     Labeler { labeler: String },
-    /// Don't apply one mute or block list to the subject.
+    /// Don't apply one mod list to the subject.
     List(ListRef),
 }
 
@@ -135,10 +172,15 @@ pub(crate) fn list(m: &Map) -> Result<List, Invalid> {
     no_hidden(m)?;
     let purpose = match m.get("purpose") {
         Some(Value::Text(t)) => match t.as_str() {
+            "mod" => Purpose::Mod,
+            "curate" => Purpose::Curate,
             "block" => Purpose::Block,
             "mute" => Purpose::Mute,
-            "curate" => Purpose::Curate,
-            _ => return Err(Invalid("list purpose must be block, mute or curate")),
+            _ => {
+                return Err(Invalid(
+                    "list purpose must be mod or curate (or legacy block or mute)",
+                ))
+            }
         },
         _ => return Err(Invalid("list purpose is required")),
     };
@@ -146,8 +188,30 @@ pub(crate) fn list(m: &Map) -> Result<List, Invalid> {
         purpose,
         name: string(m, "name", 1, 640, 64)?.ok_or(Invalid("name is required"))?,
         description: string(m, "description", 0, 3000, 300)?,
+        avatar: blob(m.get("avatar"))?,
         created_at: datetime(m, "createdAt")?,
     })
+}
+
+/// A subscription's `action`, when present: `mute` or `block`.
+pub(crate) fn list_action(v: Option<&Value>) -> Result<Option<ListAction>, Invalid> {
+    match v {
+        None => Ok(None),
+        Some(Value::Text(t)) if t == "mute" => Ok(Some(ListAction::Mute)),
+        Some(Value::Text(t)) if t == "block" => Ok(Some(ListAction::Block)),
+        _ => Err(Invalid("a subscription's action must be mute or block")),
+    }
+}
+
+/// Whether `u` is a shared list's record: `self` in a list space with a
+/// TID key, by its authority.
+pub(crate) fn is_shared_list(u: &SpaceRecordUri) -> bool {
+    let sp = u.space();
+    sp.space_type() == LIST_SPACE_TYPE
+        && is_valid_tid(sp.skey())
+        && u.author() == sp.authority()
+        && u.collection() == LIST
+        && u.rkey() == SELF_RKEY
 }
 
 /// `personal`: in only-me, where `list` is required.
@@ -216,11 +280,7 @@ fn list_ref(v: Option<&Value>, owner: &str) -> Result<ListRef, Invalid> {
         && sp.authority() == owner
         && u.author() == owner
         && is_valid_tid(u.rkey());
-    let shared = sp.space_type() == LIST_SPACE_TYPE
-        && is_valid_tid(sp.skey())
-        && u.author() == sp.authority()
-        && u.rkey() == SELF_RKEY;
-    if u.collection() == LIST && (personal || shared) {
+    if (u.collection() == LIST && personal) || is_shared_list(&u) {
         Ok(ListRef::Hidden(u))
     } else {
         Err(Invalid(
@@ -316,9 +376,82 @@ mod tests {
         map(&[("$type", t(EXEMPTION_LIST)), ("list", t(uri))])
     }
 
+    fn img(mime: &str, size: i64) -> Value {
+        Value::Map(map(&[
+            ("$type", t("blob")),
+            ("ref", Value::Link(umbrae_core::cid::Cid::for_drisl(b"img"))),
+            ("mimeType", t(mime)),
+            ("size", Value::Integer(size)),
+        ]))
+    }
+
+    #[test]
+    fn purposes_mod_curate_and_legacy() {
+        let at = only_me(ALICE, LIST, RKEY);
+        let purpose = |p: &str| match validate_record(&at, &a_list(p)) {
+            Ok(Some(Record::List(l))) => Some(l.purpose),
+            _ => None,
+        };
+        assert_eq!(purpose("mod"), Some(Purpose::Mod));
+        assert_eq!(purpose("curate"), Some(Purpose::Curate));
+        // Legacy values read as mod lists with their default.
+        assert_eq!(purpose("block"), Some(Purpose::Block));
+        assert_eq!(purpose("mute"), Some(Purpose::Mute));
+        for (p, is_mod, default) in [
+            (Purpose::Mod, true, None),
+            (Purpose::Curate, false, None),
+            (Purpose::Block, true, Some(ListAction::Block)),
+            (Purpose::Mute, true, Some(ListAction::Mute)),
+        ] {
+            assert_eq!(p.is_mod(), is_mod, "{p:?}");
+            assert_eq!(p.legacy_default(), default, "{p:?}");
+        }
+        for bad in ["moderation", "Mod", ""] {
+            assert_eq!(purpose(bad), None, "{bad:?}");
+        }
+        assert!(ListAction::Block > ListAction::Mute);
+    }
+
+    #[test]
+    fn list_avatars() {
+        let with = |avatar: Value| {
+            let mut l = a_list("mod");
+            l.insert("avatar".into(), avatar);
+            l
+        };
+        let personal = only_me(ALICE, LIST, RKEY);
+        let at_self = shared(ALICE, LIST, "self");
+        for mime in ["image/png", "image/jpeg", "image/webp"] {
+            assert!(matches!(
+                validate_record(&personal, &with(img(mime, 1_000_000))),
+                Ok(Some(Record::List(List { avatar: Some(a), .. }))) if a.mime_type == mime && a.size == 1_000_000
+            ));
+            assert!(matches!(
+                validate_list_record(&at_self, &with(img(mime, 10))),
+                Ok(Some(ListRecord::List(List {
+                    avatar: Some(_),
+                    ..
+                })))
+            ));
+        }
+        for bad in [
+            img("image/gif", 10),
+            img("image/svg+xml", 10),
+            img("image/webp", 1_000_001),
+            t("not a blob"),
+        ] {
+            assert!(validate_record(&personal, &with(bad.clone())).is_err());
+            assert!(validate_list_record(&at_self, &with(bad)).is_err());
+        }
+        assert!(matches!(
+            validate_record(&personal, &a_list("mod")),
+            Ok(Some(Record::List(List { avatar: None, .. })))
+        ));
+    }
+
     #[test]
     fn personal_lists_live_in_only_me() {
-        for p in ["block", "mute", "curate"] {
+        for p in ["mod", "curate", "block", "mute"] {
             assert!(matches!(
                 validate_record(&only_me(ALICE, LIST, RKEY), &a_list(p)),
                 Ok(Some(Record::List(_)))

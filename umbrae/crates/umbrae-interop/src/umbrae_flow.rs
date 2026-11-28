@@ -1162,3 +1162,289 @@ fn misconfigured_profile(
         .ok_or("no misconfigured profile")?;
     Ok((space, state, profile))
 }
+
+/// A 1x1 PNG with `tag` after its end: a distinct blob that still sniffs as
+/// PNG, so each space's picture has its own CID.
+fn tagged_png(tag: &str) -> Result<Vec<u8>, String> {
+    let mut png = base64::engine::general_purpose::STANDARD
+        .decode(PNG_1X1)
+        .map_err(|e| e.to_string())?;
+    png.extend_from_slice(tag.as_bytes());
+    Ok(png)
+}
+
+/// Upload `bytes` as a PNG for `who`: the blob ref and its CID.
+pub(crate) fn upload_png(pds: &Pds, who: &Account, tag: &str) -> Result<(Value, Cid), String> {
+    let png = tagged_png(tag)?;
+    let blob = pds
+        .post_bytes(
+            "com.atproto.repo.uploadBlob",
+            "image/png",
+            &png,
+            &who.auth(),
+        )?
+        .ok("uploadBlob")?
+        .json()["blob"]
+        .clone();
+    Ok((blob, Cid::for_raw(&png)))
+}
+
+/// Space `getBlob` with a credential from `synced`.
+pub(crate) fn space_blob(
+    pds: &Pds,
+    space: &SpaceRef,
+    repo: &str,
+    cid: &Cid,
+    synced: &Synced,
+) -> Result<Resp, String> {
+    pds.get(
+        "com.atproto.space.getBlob",
+        &[
+            ("space", &space.to_string()),
+            ("repo", repo),
+            ("cid", &cid.to_string()),
+        ],
+        &credential_headers(&synced.credential, repo, &synced.key),
+    )
+}
+
+/// Mod lists with pictures: Alice's personal list in only-me, which she
+/// applies through her own subscription, and her shared list, which Bob
+/// subscribes to with his own action. Fresh accounts: the sync flow makes
+/// the shared accounts' only-me spaces later.
+pub(crate) fn list_pictures(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+) -> Result<(), String> {
+    use umbrae::community::can_view_list_subscription;
+    use umbrae::list::{list_action, ListAction};
+    use umbrae::space::{only_me_policy, only_me_space};
+    use umbrae_lexicons::{List, ListSubscription, Purpose, LIST_SUBSCRIPTION};
+
+    let alice = crate::create_account(pds, "lpalice")?;
+    let bob = crate::create_account(pds, "lpbob")?;
+    let carol = crate::create_account(pds, "lpcarol")?;
+    let personal_only = |who: &Account| -> Result<SpaceRef, String> {
+        let me = only_me_space(&who.did).map_err(|e| e.to_string())?;
+        pds.post(
+            "com.atproto.space.createSpace",
+            &json!({ "spaceType": SPACE_TYPE, "skey": SELF_RKEY,
+                "policy": { "$type": "com.atproto.personalspace.policy" } }),
+            &who.auth(),
+        )?
+        .ok("createSpace only-me")?;
+        Ok(me)
+    };
+    let create = |space: &SpaceRef, who: &Account, collection: &str, rkey: &str, record: Value| {
+        pds.post(
+            "com.atproto.space.createRecord",
+            &json!({ "space": space.to_string(), "repo": who.did, "collection": collection,
+                "rkey": rkey, "record": record }),
+            &who.auth(),
+        )
+    };
+    let cid_of_write = |r: Resp, what: &str| -> Result<String, String> {
+        Ok(r.ok(what)?.json()["cid"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    };
+    let subscription = |list: &SpaceRecordUri, cid: &str, action: &str| {
+        json!({ "$type": LIST_SUBSCRIPTION, "list": { "uri": list.to_string(), "cid": cid },
+            "action": action, "createdAt": CREATED })
+    };
+
+    // Alice's personal mod list, with a picture, and her own subscription
+    // to it with block.
+    let me = personal_only(&alice)?;
+    let (blob_a, cid_a) = upload_png(pds, &alice, "only-me")?;
+    let list_rkey = "3mbaaaaaaaf22";
+    let list_uri = me
+        .record(&alice.did, LIST, list_rkey)
+        .map_err(|e| e.to_string())?;
+    let list_cid = cid_of_write(
+        create(
+            &me,
+            &alice,
+            LIST,
+            list_rkey,
+            json!({ "$type": LIST, "purpose": "mod", "name": "spam", "avatar": blob_a, "createdAt": CREATED }),
+        )?,
+        "only-me list",
+    )?;
+    create(
+        &me,
+        &alice,
+        LIST_SUBSCRIPTION,
+        "3mbaaaaaaaf23",
+        subscription(&list_uri, &list_cid, "block"),
+    )?
+    .ok("alice's own subscription")?;
+    let synced = sync(pds, dir, &me, &alice, None)?;
+    let mut list: Option<List> = None;
+    let mut subs: Vec<ListSubscription> = Vec::new();
+    let mut bad = Vec::new();
+    for (u, v) in umbrae_records(&me, &synced) {
+        match v {
+            Ok(Some(Record::List(l))) if u == list_uri => list = Some(l),
+            Ok(Some(Record::ListSubscription(s))) => subs.push(s),
+            other => bad.push(format!("{u}: {other:?}")),
+        }
+    }
+    let state = SpaceState::new(me.clone(), Some(only_me_policy()));
+    let own = space_blob(pds, &me, &alice.did, &cid_a, &synced)?;
+    let public = pds.get(
+        "com.atproto.sync.getBlob",
+        &[("did", &alice.did), ("cid", &cid_a.to_string())],
+        &vec![],
+    )?;
+    let ctx = Ctx(BTreeSet::new());
+    let sub_uri = me
+        .record(&alice.did, LIST_SUBSCRIPTION, "3mbaaaaaaaf23")
+        .map_err(|e| e.to_string())?;
+    report.check(
+        "list pictures: Alice's mod list in only-me validates with its picture; her own subscription applies it as block; space getBlob serves her the bytes, public getBlob refuses",
+        match (&list, subs.as_slice(), expect_refusal(&public, Some("BlobNotFound"))) {
+            (Some(l), [s], Ok(refused))
+                if bad.is_empty()
+                    && l.purpose == Purpose::Mod
+                    && l.avatar.as_ref().map(|a| a.cid) == Some(cid_a)
+                    && s.action == Some(ListAction::Block)
+                    && list_action(&alice.did, &list_uri, l, [s], false) == Some(ListAction::Block)
+                    && list_action(&alice.did, &list_uri, l, [], false).is_none()
+                    && can_view_list_subscription(
+                        Some(&alice.did),
+                        &sub_uri,
+                        s,
+                        &state,
+                        Some(&state),
+                        &ctx,
+                    )
+                    && own.status == 200
+                    && Cid::for_raw(&own.body) == cid_a =>
+            {
+                Ok(format!("block; space getBlob {} bytes; public {refused}", own.body.len()))
+            }
+            (l, s, p) => Err(format!(
+                "list {l:?}, subs {s:?}, public {p:?}, space getBlob HTTP {} {}, bad {bad:?}",
+                own.status,
+                own.error_name()
+            )),
+        },
+    );
+
+    // Alice's shared list, with its own picture; Bob, a subscriber, mutes
+    // with it through his own subscription to its self record.
+    const LSKEY: &str = "3mbbbbbbbbbf2";
+    let ls = list_space(&alice.did, LSKEY).map_err(|e| e.to_string())?;
+    let wanted = list_policy(None);
+    let mut policy_json = json!({ "$type": "com.atproto.memberspace.policy" });
+    for (k, v) in wanted.to_map() {
+        if let D::Bool(b) = v {
+            policy_json[k] = json!(b);
+        }
+    }
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": LIST_SPACE_TYPE, "skey": LSKEY, "policy": policy_json }),
+        &alice.auth(),
+    )?
+    .ok("createSpace list")?;
+    let (blob_b, cid_b) = upload_png(pds, &alice, "list-space")?;
+    let self_uri = ls
+        .record(&alice.did, LIST, SELF_RKEY)
+        .map_err(|e| e.to_string())?;
+    let self_cid = cid_of_write(
+        create(
+            &ls,
+            &alice,
+            LIST,
+            SELF_RKEY,
+            json!({ "$type": LIST, "purpose": "mod", "name": "shared", "avatar": blob_b, "createdAt": CREATED }),
+        )?,
+        "shared list",
+    )?;
+    let s = subscriber();
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": ls.to_string(), "members": [{ "did": bob.did, "read": s.read, "write": s.write }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers list")?;
+    let bme = personal_only(&bob)?;
+    let bsub_rkey = "3mbaaaaaaaf24";
+    create(
+        &bme,
+        &bob,
+        LIST_SUBSCRIPTION,
+        bsub_rkey,
+        subscription(&self_uri, &self_cid, "mute"),
+    )?
+    .ok("bob's subscription")?;
+    let bob_ls = sync(pds, dir, &ls, &bob, None)?;
+    let shared_list = bob_ls
+        .repos
+        .get(&alice.did)
+        .into_iter()
+        .flatten()
+        .find(|r| r.collection == LIST && r.rkey == SELF_RKEY)
+        .map(|r| validate_list_record(&self_uri, &r.value));
+    let bob_me = sync(pds, dir, &bme, &bob, None)?;
+    let bob_sub = umbrae_records(&bme, &bob_me)
+        .into_iter()
+        .find_map(|(_, v)| match v {
+            Ok(Some(Record::ListSubscription(s))) => Some(s),
+            _ => None,
+        });
+    let got = space_blob(pds, &ls, &alice.did, &cid_b, &bob_ls)?;
+    let cross = space_blob(pds, &ls, &alice.did, &cid_a, &bob_ls)?;
+    let public_b = pds.get(
+        "com.atproto.sync.getBlob",
+        &[("did", &alice.did), ("cid", &cid_b.to_string())],
+        &vec![],
+    )?;
+    let carol_token = delegation(pds, &ls.to_string(), &carol)?;
+    let key = SigningKey::random(&mut OsRng);
+    let carol_try = pds.post(
+        "com.atproto.space.authorizeSpaceSync",
+        &json!({ "space": ls.to_string(), "credentialKey": didkey::format_p256(&key.verifying_key().into()), "delegationToken": carol_token }),
+        &vec![],
+    )?;
+    report.check(
+        "list pictures: Bob subscribes to Alice's shared mod list's self with mute; it validates and applies as mute for him, its picture comes through his credential, never publicly, and Carol gets no credential",
+        match (
+            &shared_list,
+            &bob_sub,
+            expect_refusal(&public_b, Some("BlobNotFound")),
+            expect_refusal(&carol_try, Some("SpaceNotFound")),
+        ) {
+            (Some(Ok(Some(ListRecord::List(l)))), Some(sub), Ok(p), Ok(c))
+                if l.avatar.as_ref().map(|a| a.cid) == Some(cid_b)
+                    && sub.action == Some(ListAction::Mute)
+                    && list_action(&bob.did, &self_uri, l, [sub], true) == Some(ListAction::Mute)
+                    && list_action(&bob.did, &self_uri, l, [], true).is_none()
+                    && got.status == 200
+                    && Cid::for_raw(&got.body) == cid_b =>
+            {
+                Ok(format!("mute; getBlob {} bytes; public {p}; carol {c}", got.body.len()))
+            }
+            (l, s, p, c) => Err(format!(
+                "list {l:?}, sub {s:?}, public {p:?}, carol {c:?}, getBlob HTTP {} {}",
+                got.status,
+                got.error_name()
+            )),
+        },
+    );
+    // The PDS scopes space getBlob to the space: the only-me picture, the
+    // same owner's, isn't served through the list space.
+    report.check(
+        "list pictures: space getBlob is scoped to the space: Bob's list-space credential can't fetch the only-me list's picture",
+        match expect_refusal(&cross, None) {
+            Ok(r) if own.status == 200 => Ok(format!("{r}; the owner's own fetch of it was HTTP 200")),
+            Ok(r) => Err(format!("{r}, but the owner's fetch failed too: HTTP {}", own.status)),
+            Err(e) => Err(format!("{e}: {} bytes", cross.body.len())),
+        },
+    );
+    Ok(())
+}

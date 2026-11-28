@@ -314,7 +314,7 @@ fn profile(m: &Map) -> Result<LabelerProfile, Invalid> {
     })
 }
 
-const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg"];
+const IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp"];
 const MAX_IMAGE: i64 = 1_000_000;
 
 pub(crate) fn blob(v: Option<&Value>) -> Result<Option<BlobRef>, Invalid> {
@@ -336,7 +336,7 @@ pub(crate) fn blob(v: Option<&Value>) -> Result<Option<BlobRef>, Invalid> {
             Some(Value::Integer(size)),
         ) if t == "blob" => {
             if !IMAGE_TYPES.contains(&mime.as_str()) || !(0..=MAX_IMAGE).contains(size) {
-                return Err(Invalid("image must be png or jpeg, at most 1 MB"));
+                return Err(Invalid("image must be png, jpeg or webp, at most 1 MB"));
             }
             Ok(Some(BlobRef {
                 cid: *cid,
@@ -832,13 +832,18 @@ mod tests {
             LabelerRecord::Profile(p) => assert_eq!(p.avatar.unwrap().size, 10),
             other => panic!("{other:?}"),
         }
-        assert!(check(
-            LABELER_PROFILE,
-            LABELER,
-            SELF_RKEY,
-            &p(img("image/gif", 10))
-        )
-        .is_err());
+        for mime in ["image/jpeg", "image/webp"] {
+            assert!(
+                check(LABELER_PROFILE, LABELER, SELF_RKEY, &p(img(mime, 10))).is_ok(),
+                "{mime}"
+            );
+        }
+        for mime in ["image/gif", "image/svg+xml", "image/WEBP"] {
+            assert!(
+                check(LABELER_PROFILE, LABELER, SELF_RKEY, &p(img(mime, 10))).is_err(),
+                "{mime}"
+            );
+        }
         assert!(check(
             LABELER_PROFILE,
             LABELER,
