@@ -11,7 +11,12 @@
         "required": ["subject", "createdAt"],
         "properties": {
           "subject": { "type": "ref", "ref": "com.atproto.repo.strongRef" },
-          "createdAt": { "type": "string", "format": "datetime" }
+          "createdAt": { "type": "string", "format": "datetime" },
+          "via": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The repost the like came through, as in app.bsky.feed.like: a public record, or a tools.umbrae.repost in the like's own space (in a community, in any space of the same type and key)."
+          }
         }
       }
     }

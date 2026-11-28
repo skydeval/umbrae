@@ -5,10 +5,14 @@
 //! - a hidden reply parent or root must be in the reply's own space;
 //! - a public parent needs a public root (a public post can't reply to a
 //!   hidden one);
-//! - a like's or repost's subject is a hidden post in its own space;
+//! - a like's or repost's subject is a hidden post in its own space; its
+//!   `via`, if any, is a public record or a hidden repost in its own space;
 //! - a record embed (a quote) names a public record or a hidden post in
 //!   the quoting post's own space; nothing else in an embed points at a
 //!   hidden record;
+//! - a gallery embed (`app.bsky.embed.gallery`, on its own or as
+//!   recordWithMedia's media) holds at most 20 items; each image is an
+//!   `image/*` blob of at most 2 MB, with alt text and an aspect ratio;
 //! - in a community space, "its own space" widens to any space of the same
 //!   type and community key: each member writes in their own space, so a
 //!   reply, like, repost, quote or feed names records in others' spaces;
@@ -202,9 +206,15 @@ pub enum Record {
     SpaceLabel(Box<SpaceLabel>),
 }
 
+const GALLERY: &str = "app.bsky.embed.gallery";
+const GALLERY_IMAGE: &str = "app.bsky.embed.gallery#image";
+const MAX_GALLERY_ITEMS: usize = 20;
+const MAX_GALLERY_IMAGE: i64 = 2_000_000;
+
 const EMBEDS: &[&str] = &[
     "app.bsky.embed.images",
     "app.bsky.embed.video",
+    GALLERY,
     "app.bsky.embed.external",
     "app.bsky.embed.record",
     "app.bsky.embed.recordWithMedia",
@@ -410,6 +420,7 @@ fn post(m: &Map, space: &SpaceRef) -> Result<Post, Invalid> {
 const MEDIA: &[&str] = &[
     "app.bsky.embed.images",
     "app.bsky.embed.video",
+    GALLERY,
     "app.bsky.embed.external",
 ];
 
@@ -432,6 +443,7 @@ fn embed(e: &Map, space: &SpaceRef) -> Result<Option<StrongRef>, Invalid> {
             let quoted = take_ref(&mut inner)?;
             match rest.get("media") {
                 Some(Value::Map(media)) => match media.get("$type") {
+                    Some(Value::Text(t)) if t == GALLERY => gallery(media)?,
                     Some(Value::Text(t)) if MEDIA.contains(&t.as_str()) => {}
                     _ => return Err(Invalid("unsupported media embed type")),
                 },
@@ -439,6 +451,10 @@ fn embed(e: &Map, space: &SpaceRef) -> Result<Option<StrongRef>, Invalid> {
             }
             rest.insert("record".to_owned(), Value::Map(inner));
             Some(quoted)
+        }
+        GALLERY => {
+            gallery(e)?;
+            None
         }
         _ => None,
     };
@@ -465,13 +481,76 @@ fn take_ref(m: &mut Map) -> Result<StrongRef, Invalid> {
     Ok(r)
 }
 
+/// Check `app.bsky.embed.gallery` against its lexicon: at most 20 items,
+/// each an `#image` with an `image/*` blob of at most 2 MB, alt text and an
+/// aspect ratio. The items union is open, so an item of a newer type passes
+/// unchecked here; the embed's hidden-URI check still covers it.
+fn gallery(m: &Map) -> Result<(), Invalid> {
+    let items = match m.get("items") {
+        Some(Value::Array(a)) if a.len() <= MAX_GALLERY_ITEMS => a,
+        _ => return Err(Invalid("a gallery's items are an array of at most 20")),
+    };
+    for item in items {
+        let Value::Map(i) = item else {
+            return Err(Invalid("a gallery item must be an object"));
+        };
+        match i.get("$type") {
+            Some(Value::Text(t)) if t == GALLERY_IMAGE => gallery_image(i)?,
+            Some(Value::Text(_)) => {}
+            _ => return Err(Invalid("a gallery item needs a $type")),
+        }
+    }
+    Ok(())
+}
+
+fn gallery_image(i: &Map) -> Result<(), Invalid> {
+    let blob = match i.get("image") {
+        Some(Value::Map(b)) => b,
+        _ => return Err(Invalid("a gallery image needs an image blob")),
+    };
+    match (
+        blob.get("$type"),
+        blob.get("ref"),
+        blob.get("mimeType"),
+        blob.get("size"),
+    ) {
+        (
+            Some(Value::Text(t)),
+            Some(Value::Link(_)),
+            Some(Value::Text(mime)),
+            Some(Value::Integer(size)),
+        ) if t == "blob" => {
+            let is_image = mime
+                .strip_prefix("image/")
+                .is_some_and(|sub| !sub.is_empty());
+            if !is_image || !(0..=MAX_GALLERY_IMAGE).contains(size) {
+                return Err(Invalid("a gallery image must be image/*, at most 2 MB"));
+            }
+        }
+        _ => return Err(Invalid("malformed blob")),
+    }
+    if !matches!(i.get("alt"), Some(Value::Text(_))) {
+        return Err(Invalid("a gallery image needs alt text"));
+    }
+    let ratio = match i.get("aspectRatio") {
+        Some(Value::Map(r)) => r,
+        _ => return Err(Invalid("a gallery image needs an aspect ratio")),
+    };
+    for side in ["width", "height"] {
+        if !matches!(ratio.get(side), Some(Value::Integer(n)) if *n >= 1) {
+            return Err(Invalid("an aspect ratio's width and height are at least 1"));
+        }
+    }
+    Ok(())
+}
+
 fn like(m: &Map, space: &SpaceRef) -> Result<Like, Invalid> {
     let subject = strong_ref(m.get("subject"))?;
     match &subject.target {
         Target::Hidden(u) if in_reach(space, u.space()) && u.collection() == POST => {}
         _ => return Err(Invalid("a like's subject must be a post in the same space")),
     }
-    only_subject_is_hidden(m)?;
+    only_subject_is_hidden(m, space)?;
     Ok(Like {
         subject,
         created_at: datetime(m, "createdAt")?,
@@ -488,18 +567,32 @@ fn repost(m: &Map, space: &SpaceRef) -> Result<Repost, Invalid> {
             ))
         }
     }
-    only_subject_is_hidden(m)?;
+    only_subject_is_hidden(m, space)?;
     Ok(Repost {
         subject,
         created_at: datetime(m, "createdAt")?,
     })
 }
 
-/// Refuse a record that names a hidden record anywhere but `subject.uri`
-/// (in an extra field such as `via`): it would tell the space's members
-/// that a post elsewhere exists, and where.
-fn only_subject_is_hidden(m: &Map) -> Result<(), Invalid> {
+/// Check a like's or repost's `via` (a strong ref to the repost it came
+/// through, as upstream) and refuse a record that names a hidden record
+/// anywhere but `subject.uri` and `via.uri`: it would tell the space's
+/// members that a record elsewhere exists, and where. A hidden `via` is a
+/// repost in the record's own space (or, in a community, the same
+/// community), like the subject; a public one is any record.
+fn only_subject_is_hidden(m: &Map, space: &SpaceRef) -> Result<(), Invalid> {
     let mut rest = m.clone();
+    if let Some(v) = m.get("via") {
+        let via = strong_ref(Some(v))?;
+        if let Target::Hidden(u) = &via.target {
+            if !in_reach(space, u.space()) || u.collection() != REPOST {
+                return Err(Invalid("a hidden via must be a repost in the same space"));
+            }
+        }
+        if let Some(Value::Map(via)) = rest.get_mut("via") {
+            via.remove("uri");
+        }
+    }
     if let Some(Value::Map(subject)) = rest.get_mut("subject") {
         subject.remove("uri");
     }
@@ -1018,6 +1111,218 @@ mod tests {
     }
 
     #[test]
+    fn via_names_a_repost_in_the_same_space_or_a_public_record() {
+        let repost_at = |skey: &str| {
+            space(skey)
+                .record(BOB, REPOST, "3mbaaaaaaaaa7")
+                .unwrap()
+                .to_string()
+        };
+        let public_repost =
+            "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.repost/3mbaaaaaaaaa6";
+        for collection in [LIKE, REPOST] {
+            let with_via = |via: Value| {
+                map(&[
+                    ("$type", t(collection)),
+                    ("subject", sref(&hidden_post_uri(SKEY))),
+                    ("createdAt", t(NOW)),
+                    ("via", via),
+                ])
+            };
+            // A hidden repost in this space, and any public record.
+            for ok in [repost_at(SKEY), public_repost.to_owned()] {
+                assert!(
+                    check(collection, BOB, RKEY, &with_via(sref(&ok))).is_ok(),
+                    "{collection} {ok}"
+                );
+            }
+            // A hidden repost in another space; a hidden non-repost here.
+            let here_post = hidden_post_uri(SKEY);
+            for bad in [repost_at(OTHER_SKEY), here_post] {
+                assert_eq!(
+                    check(collection, BOB, RKEY, &with_via(sref(&bad))),
+                    Err(Invalid("a hidden via must be a repost in the same space")),
+                    "{collection} {bad}"
+                );
+            }
+            // Not a strong ref.
+            assert!(check(collection, BOB, RKEY, &with_via(t(public_repost))).is_err());
+            let no_cid = Value::Map(map(&[("uri", t(public_repost))]));
+            assert!(check(collection, BOB, RKEY, &with_via(no_cid)).is_err());
+            // A good via doesn't excuse another hidden URI beside it.
+            let mut sneaky = sref(&repost_at(SKEY));
+            if let Value::Map(v) = &mut sneaky {
+                v.insert("note".into(), t(&repost_at(OTHER_SKEY)));
+            }
+            assert_eq!(
+                check(collection, BOB, RKEY, &with_via(sneaky)),
+                Err(Invalid("only the subject may name a hidden record"))
+            );
+        }
+    }
+
+    fn png_blob(mime: &str, size: i64) -> Value {
+        Value::Map(map(&[
+            ("$type", t("blob")),
+            ("ref", Value::Link(Cid::for_raw(b"png"))),
+            ("mimeType", t(mime)),
+            ("size", Value::Integer(size)),
+        ]))
+    }
+
+    fn gallery_item(image: Value) -> Map {
+        map(&[
+            ("$type", t(GALLERY_IMAGE)),
+            ("image", image),
+            ("alt", t("a cat")),
+            (
+                "aspectRatio",
+                Value::Map(map(&[
+                    ("width", Value::Integer(4)),
+                    ("height", Value::Integer(3)),
+                ])),
+            ),
+        ])
+    }
+
+    fn gallery_of(items: Vec<Map>) -> Value {
+        Value::Map(map(&[
+            ("$type", t(GALLERY)),
+            (
+                "items",
+                Value::Array(items.into_iter().map(Value::Map).collect()),
+            ),
+        ]))
+    }
+
+    #[test]
+    fn gallery_embeds() {
+        let good = || gallery_item(png_blob("image/png", 1000));
+        let with = |embed: Value| post_with(&[("embed", embed)]);
+        // One image, twenty, and none; another image type at the 2 MB limit;
+        // an item of a newer type in the open union.
+        let webp = gallery_item(png_blob("image/webp", MAX_GALLERY_IMAGE));
+        let newer = map(&[("$type", t("app.bsky.embed.gallery#video"))]);
+        for items in [
+            vec![good()],
+            vec![good(); MAX_GALLERY_ITEMS],
+            vec![],
+            vec![good(), webp, newer],
+        ] {
+            let n = items.len();
+            match check(POST, BOB, RKEY, &with(gallery_of(items))) {
+                Ok(Some(Record::Post(p))) => assert!(p.has_embed && p.quote.is_none()),
+                other => panic!("{n} items: {other:?}"),
+            }
+        }
+        // Too many items; items missing or not an array; an item that isn't
+        // an object or has no $type.
+        let too_many = gallery_of(vec![good(); MAX_GALLERY_ITEMS + 1]);
+        let no_items = Value::Map(map(&[("$type", t(GALLERY))]));
+        let not_array = Value::Map(map(&[("$type", t(GALLERY)), ("items", t("x"))]));
+        let not_object = Value::Map(map(&[
+            ("$type", t(GALLERY)),
+            ("items", Value::Array(vec![t("x")])),
+        ]));
+        let mut untyped = good();
+        untyped.remove("$type");
+        for bad in [
+            too_many,
+            no_items,
+            not_array,
+            not_object,
+            gallery_of(vec![untyped]),
+        ] {
+            assert!(check(POST, BOB, RKEY, &with(bad)).is_err());
+        }
+        // The image: over 2 MB, not image/*, a bare "image/", a negative
+        // size, not a typed blob, or missing.
+        let mut no_image = good();
+        no_image.remove("image");
+        let legacy = Value::Map(map(&[
+            ("cid", t(&Cid::for_raw(b"png").to_string())),
+            ("mimeType", t("image/png")),
+        ]));
+        for bad in [
+            gallery_item(png_blob("image/png", MAX_GALLERY_IMAGE + 1)),
+            gallery_item(png_blob("video/mp4", 1000)),
+            gallery_item(png_blob("image/", 1000)),
+            gallery_item(png_blob("image/png", -1)),
+            gallery_item(legacy),
+            no_image,
+        ] {
+            assert!(
+                check(POST, BOB, RKEY, &with(gallery_of(vec![bad.clone()]))).is_err(),
+                "{bad:?}"
+            );
+        }
+        // Alt text and the aspect ratio are required, and the ratio's sides
+        // are positive integers.
+        for key in ["alt", "aspectRatio"] {
+            let mut m = good();
+            m.remove(key);
+            assert!(check(POST, BOB, RKEY, &with(gallery_of(vec![m]))).is_err());
+        }
+        let mut alt_not_text = good();
+        alt_not_text.insert("alt".into(), Value::Integer(1));
+        assert!(check(POST, BOB, RKEY, &with(gallery_of(vec![alt_not_text]))).is_err());
+        for (w, h) in [(0, 3), (4, -1)] {
+            let mut m = good();
+            m.insert(
+                "aspectRatio".into(),
+                Value::Map(map(&[
+                    ("width", Value::Integer(w)),
+                    ("height", Value::Integer(h)),
+                ])),
+            );
+            assert!(check(POST, BOB, RKEY, &with(gallery_of(vec![m]))).is_err());
+        }
+        // No hidden URI anywhere in a gallery, alt text included.
+        let mut leaky = good();
+        leaky.insert("alt".into(), t(&format!("see {}", hidden_post_uri(SKEY))));
+        assert_eq!(
+            check(POST, BOB, RKEY, &with(gallery_of(vec![leaky]))),
+            Err(Invalid("an embed can't point at a hidden record"))
+        );
+    }
+
+    #[test]
+    fn gallery_as_record_with_media() {
+        let same = hidden_post_uri(SKEY);
+        let with_media = |media: Value| {
+            post_with(&[(
+                "embed",
+                Value::Map(map(&[
+                    ("$type", t("app.bsky.embed.recordWithMedia")),
+                    ("record", Value::Map(map(&[("record", sref(&same))]))),
+                    ("media", media),
+                ])),
+            )])
+        };
+        let good = gallery_item(png_blob("image/jpeg", 1000));
+        match check(POST, BOB, RKEY, &with_media(gallery_of(vec![good.clone()]))) {
+            Ok(Some(Record::Post(p))) => {
+                assert_eq!(p.quote.unwrap().target.hidden().unwrap().to_string(), same)
+            }
+            other => panic!("{other:?}"),
+        }
+        // The gallery's own rules apply as media too.
+        let mut no_alt = good.clone();
+        no_alt.remove("alt");
+        assert!(check(POST, BOB, RKEY, &with_media(gallery_of(vec![no_alt]))).is_err());
+        assert!(check(
+            POST,
+            BOB,
+            RKEY,
+            &with_media(gallery_of(vec![good; MAX_GALLERY_ITEMS + 1]))
+        )
+        .is_err());
+        let mut leaky = gallery_item(png_blob("image/jpeg", 1000));
+        leaky.insert("alt".into(), t(&hidden_post_uri(OTHER_SKEY)));
+        assert!(check(POST, BOB, RKEY, &with_media(gallery_of(vec![leaky]))).is_err());
+    }
+
+    #[test]
     fn likes() {
         let like = |u: &str| {
             map(&[
@@ -1128,6 +1433,24 @@ mod tests {
         );
         assert!(in_bobs(LIKE, &subject(LIKE, &alices)).is_ok());
         assert!(in_bobs(REPOST, &subject(REPOST, &alices)).is_ok());
+        // A via naming Carol's repost in her space for the same community.
+        let carols_repost = |skey: &str| {
+            SpaceRef::new("did:plc:carolcccccccccccccccccccc", SPACE_TYPE, skey)
+                .unwrap()
+                .record("did:plc:carolcccccccccccccccccccc", REPOST, RKEY)
+                .unwrap()
+                .to_string()
+        };
+        for collection in [LIKE, REPOST] {
+            let mut m = subject(collection, &alices);
+            m.insert("via".into(), sref(&carols_repost(&art)));
+            assert!(in_bobs(collection, &m).is_ok(), "{collection}");
+            // Another community's repost, or a group's, is out of reach.
+            for other in [carols_repost(&music), carols_repost(SKEY)] {
+                m.insert("via".into(), sref(&other));
+                assert!(in_bobs(collection, &m).is_err(), "{collection} {other}");
+            }
+        }
         // Another community's post, or a group's, is out of reach.
         for other in [
             SpaceRef::new(ALICE, SPACE_TYPE, &music).unwrap(),

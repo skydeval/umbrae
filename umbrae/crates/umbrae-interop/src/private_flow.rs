@@ -761,6 +761,42 @@ pub(crate) fn run(
         },
     );
 
+    // ---- A native gallery post, written with the PDS's schema validation
+    // on, reads back and validates as a private post. Removed after, so the
+    // rest of the flow counts as before.
+    let gk = "3mbpaaaaaaa2s";
+    let item = json!({ "$type": "app.bsky.embed.gallery#image", "image": blob,
+        "alt": "a dot", "aspectRatio": { "width": 1, "height": 1 } });
+    let gallery = json!({ "$type": BSKY_POST, "text": "a gallery", "createdAt": CREATED,
+        "embed": { "$type": "app.bsky.embed.gallery", "items": [item] } });
+    let gw = space_writes(
+        pds,
+        &alice,
+        &space,
+        vec![screate(BSKY_POST, gk, &gallery)],
+        None,
+    )?;
+    let g_back = space_get(pds, &alice, &space, BSKY_POST, gk)?;
+    let g_uri = space
+        .record(&alice.did, BSKY_POST, gk)
+        .map_err(|e| e.to_string())?;
+    let g_valid = crate::umbrae_flow::map(&g_back.json()["value"])
+        .map(|m| validate_private_record(&g_uri, &m));
+    let gd = space_writes(pds, &alice, &space, vec![sdelete(BSKY_POST, gk)], None)?;
+    report.check(
+        "private: a native post with an app.bsky.embed.gallery embed is written with validation on, reads back with its blob, and validates as a private post",
+        match &g_valid {
+            Ok(Ok(Some(PrivateRecord::Post(_))))
+                if gw.status == 200
+                    && g_back.json()["value"]["embed"]["items"][0]["image"]["$type"] == "blob"
+                    && gd.status == 200 =>
+            {
+                Ok(format!("validationStatus {}", gw.json()["results"][0]["validationStatus"]))
+            }
+            other => Err(format!("{} / {} / {other:?} / {}", show(&gw), show(&g_back), show(&gd))),
+        },
+    );
+
     // ---- The last public use moves.
     let m3 = move_in(pds, &alice, &space, &[(BSKY_POST, p3)])?;
     let pub_blob = pds.get(

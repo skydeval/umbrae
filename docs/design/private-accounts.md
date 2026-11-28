@@ -36,6 +36,7 @@ One per account: `private_space(owner)`, a space of type **`tools.umbrae.private
   - a postgate on its own post here.
 
   A top-level post, or a threadgate, by anyone else doesn't count.
+- **`via`** on a like or repost, as upstream, is a strong ref; a hidden one is a repost in this space.
 - **`rules`:** the owner's only.
 - **Approvals:** the owner's only, at a TID, with `subject` a DID other than the owner's and a `createdAt` (`PrivateRecord::Approval`). An approval by anyone else doesn't count, even though a writer who passes the rules can put one there and the app's sync will hold it.
 - **References:** a record in this space is named by its `at:space` URI, or, for the owner's records, by their public `at://` alias. A space URI of any other space, anywhere in the record, doesn't count.

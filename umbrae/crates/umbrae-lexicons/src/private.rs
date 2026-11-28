@@ -16,6 +16,8 @@
 //!   a reply whose root is the owner's post and whose parent is in this
 //!   space, a like, repost or quote of a record in this space, or a postgate
 //!   on its own post here. A top-level post doesn't count;
+//! - a like's or repost's `via`, if any, is a strong ref; a hidden one is a
+//!   repost in this space;
 //! - `rules` only by the owner;
 //! - `approval` (`tools.umbrae.private.approval`) only by the owner, at a
 //!   TID, naming a DID other than the owner. The owner's approvals are its
@@ -165,6 +167,16 @@ pub fn validate_private_record(
                 return Err(Invalid(
                     "another account's like or repost counts only on a record in this space",
                 ));
+            }
+            // `via`, as upstream: a strong ref to the repost it came
+            // through. A hidden one is a repost in this space; other spaces
+            // were refused above.
+            if let Some(v) = value.get("via") {
+                if let Target::Hidden(u) = strong_ref(Some(v))?.target {
+                    if u.collection() != BSKY_REPOST {
+                        return Err(Invalid("a hidden via must be a repost in this space"));
+                    }
+                }
             }
             if collection == BSKY_LIKE {
                 PrivateRecord::Like(subject)
@@ -532,6 +544,85 @@ mod tests {
             .record(ALICE, BSKY_POST, P1)
             .unwrap();
         assert!(validate_private_record(&wrong_key, &post(&[])).is_err());
+    }
+
+    #[test]
+    fn via_names_a_repost_here_or_a_public_record() {
+        let [p1, _] = p1_forms();
+        let carols_repost = at(CAROL, BSKY_REPOST, "3mbpaaaaaaa2h").to_string();
+        let public = format!("at://{CAROL}/{BSKY_REPOST}/3mbpaaaaaaa2h");
+        let elsewhere = space(BOB)
+            .record(BOB, BSKY_REPOST, "3mbpaaaaaaa2h")
+            .unwrap()
+            .to_string();
+        for coll in [BSKY_LIKE, BSKY_REPOST] {
+            let with_via = |via: Value| {
+                let mut m = subject(coll, &p1);
+                m.insert("via".into(), via);
+                m
+            };
+            // Bob's like or repost of p1, through Carol's repost here, or
+            // through a public one.
+            for ok in [&carols_repost, &public] {
+                assert!(
+                    check(BOB, coll, RKEY, &with_via(sref(ok))).is_ok(),
+                    "{coll} {ok}"
+                );
+            }
+            // A hidden post here isn't a repost; another space never counts;
+            // a via that isn't a strong ref refuses.
+            assert_eq!(
+                check(BOB, coll, RKEY, &with_via(sref(&p1))),
+                Err(Invalid("a hidden via must be a repost in this space"))
+            );
+            assert!(check(BOB, coll, RKEY, &with_via(sref(&elsewhere))).is_err());
+            assert!(check(BOB, coll, RKEY, &with_via(t(&public))).is_err());
+        }
+    }
+
+    #[test]
+    fn gallery_posts_count_like_any_other() {
+        let gallery = json_gallery();
+        assert!(matches!(
+            check(ALICE, BSKY_POST, P1, &post(&[("embed", gallery)])),
+            Ok(Some(PrivateRecord::Post(p))) if p.quote.is_none()
+        ));
+        // As recordWithMedia's media, quoting p1: Bob's quote counts.
+        let [p1, _] = p1_forms();
+        let rwm = Value::Map(map(&[
+            ("$type", t("app.bsky.embed.recordWithMedia")),
+            ("record", Value::Map(map(&[("record", sref(&p1))]))),
+            ("media", json_gallery()),
+        ]));
+        assert!(matches!(
+            check(BOB, BSKY_POST, RKEY, &post(&[("embed", rwm)])),
+            Ok(Some(PrivateRecord::Post(p))) if p.quote.is_some()
+        ));
+    }
+
+    fn json_gallery() -> Value {
+        let image = Value::Map(map(&[
+            ("$type", t("blob")),
+            ("ref", Value::Link(Cid::for_raw(b"png"))),
+            ("mimeType", t("image/png")),
+            ("size", Value::Integer(68)),
+        ]));
+        let item = Value::Map(map(&[
+            ("$type", t("app.bsky.embed.gallery#image")),
+            ("image", image),
+            ("alt", t("")),
+            (
+                "aspectRatio",
+                Value::Map(map(&[
+                    ("width", Value::Integer(1)),
+                    ("height", Value::Integer(1)),
+                ])),
+            ),
+        ]));
+        Value::Map(map(&[
+            ("$type", t("app.bsky.embed.gallery")),
+            ("items", Value::Array(vec![item])),
+        ]))
     }
 
     #[test]

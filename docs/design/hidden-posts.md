@@ -56,11 +56,13 @@ The placement helpers take the actor. **In a community**, everyone writes only i
   - a public parent needs a public root.
 - **Likes and reposts:**
   - the subject is a `tools.umbrae.post` in the record's own space;
+  - `via` (the repost the like or repost came through, as upstream) is a strong ref to a public record or to a `tools.umbrae.repost` in the record's own space;
   - nothing else in the record may name a hidden record.
 - **Embeds:**
-  - **Allowed types:** images, video, external, record and recordWithMedia.
+  - **Allowed types:** images, video, gallery, external, record and recordWithMedia.
   - **Record embeds (quotes):** a record embed names either a public record or a `tools.umbrae.post` in the quoting post's own space. The quoted URI is the only field in an embed that may name a hidden record.
-  - **recordWithMedia:** its media must be images, video or external.
+  - **recordWithMedia:** its media must be images, video, gallery or external.
+  - **Galleries** (`app.bsky.embed.gallery`), as upstream: at most 20 items. Each `#image` item has an `image/*` blob of at most 2 MB, alt text and an aspect ratio. Item types newer than `#image` pass, since the union is open.
 - **Groups:** a group record is the authority's own, at `self`.
 - **Bookmarks:**
   - the authority's own, in only-me;

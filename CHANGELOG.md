@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-11-28
+
+Hidden posts and interactions accept two upstream additions that were being dropped: gallery embeds, and `via` on likes and reposts.
+
+### Fixed
+- `validate_record` accepts `app.bsky.embed.gallery` as a post's embed and as recordWithMedia's media, as upstream: at most 20 items, each `#image` with an `image/*` blob of at most 2 MB, alt text and an aspect ratio of positive integers. Item types newer than `#image` pass, as the union is open. As with every embed, no hidden URI may appear in it. Gallery posts in Umbrae spaces were refused before.
+- `via` on `tools.umbrae.like` and `tools.umbrae.repost`, as on `app.bsky.feed.like` and `app.bsky.feed.repost`: a strong ref to a public record, or to a `tools.umbrae.repost` in the record's own space (in a community, any space of the same type and key, like the subject). Any other hidden `via` still refuses the record, and so does a `via` that isn't a strong ref. Likes and reposts with `via` were refused before. `Like` and `Repost` are unchanged: `via` is checked, not returned.
+- `validate_private_record` checks `via` on native likes and reposts the same way: a strong ref, and a hidden one is an `app.bsky.feed.repost` in the private space.
+
+### Changed
+- `tools.umbrae.post`'s embed union lists `app.bsky.embed.gallery`; `tools.umbrae.like` and `tools.umbrae.repost` gain `via`. Lexicons are republished with this release.
+- Docs: hidden-posts.md and private-accounts.md give the gallery and `via` rules.
+- Interop coverage on both PDSes: a gallery post and a quote with gallery media in a group, with a like and a repost through a member's repost, all validated by a member's sync, and a like whose `via` names another group's repost refused by it; a native gallery post in a private space, written with the PDS's schema validation on, validated as a private post.
+
 ## [0.10.0] - 2026-11-28
 
 Lists are moderation lists or curation lists, as on public lists: whoever applies a mod list chooses mute or block, in their own subscription. Lists can have a picture that only their readers see, and sharing a list with a community works through the community's app. Image fields accept webp.
@@ -305,7 +319,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/skydeval/umbrae/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/skydeval/umbrae/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/skydeval/umbrae/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/skydeval/umbrae/compare/v0.8.1...v0.9.0

@@ -1448,3 +1448,145 @@ pub(crate) fn list_pictures(
     );
     Ok(())
 }
+
+/// Upstream fields on hidden records: a gallery post and a quote whose media
+/// is a gallery, then likes and a repost with `via`, in a group of Alice's
+/// with Bob in it. The PDS takes every write; Bob's app sync validates the
+/// gallery posts and the in-space `via`s, and refuses the like whose `via`
+/// names a repost in another group (Bob's in the first group, from `run`).
+pub(crate) fn media(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+    alice: &Account,
+    bob: &Account,
+) -> Result<(), String> {
+    let space = group_space(&alice.did, "3mbbbbbbbbbg2").map_err(|e| e.to_string())?;
+    let space_str = space.to_string();
+    let mut policy_json = json!({ "$type": "com.atproto.memberspace.policy" });
+    for (k, v) in group_policy(None).to_map() {
+        if let D::Bool(b) = v {
+            policy_json[k] = json!(b);
+        }
+    }
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": space.skey(), "policy": policy_json }),
+        &alice.auth(),
+    )?
+    .ok("createSpace media")?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": space_str, "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers media")?;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(PNG_1X1)
+        .map_err(|e| e.to_string())?;
+    // Each author's gallery uses a blob in their own repo.
+    let gallery_of = |who: &Account| -> Result<Value, String> {
+        let blob = pds
+            .post_bytes(
+                "com.atproto.repo.uploadBlob",
+                "image/png",
+                &png,
+                &who.auth(),
+            )?
+            .ok("uploadBlob media")?
+            .json()["blob"]
+            .clone();
+        let item = json!({ "$type": "app.bsky.embed.gallery#image", "image": blob,
+            "alt": "a dot", "aspectRatio": { "width": 1, "height": 1 } });
+        Ok(json!({ "$type": "app.bsky.embed.gallery", "items": [item, item] }))
+    };
+    let write = |who: &Account, collection: &str, rkey: &str, record: &Value| {
+        pds.post(
+            "com.atproto.space.createRecord",
+            &json!({ "space": space_str, "repo": who.did, "collection": collection, "rkey": rkey, "record": record }),
+            &who.auth(),
+        )
+    };
+    let cid_of_write = |r: Resp| r.json()["cid"].as_str().unwrap_or_default().to_owned();
+    let (g_k, q_k, r_k, l_k, rr_k, bad_k) = (
+        "3mbaaaaaaag22",
+        "3mbaaaaaaag23",
+        "3mbaaaaaaag24",
+        "3mbaaaaaaag25",
+        "3mbaaaaaaag26",
+        "3mbaaaaaaag27",
+    );
+    let g_uri = space
+        .record(&alice.did, POST, g_k)
+        .map_err(|e| e.to_string())?;
+    let g = json!({ "$type": POST, "text": "two pictures", "createdAt": CREATED,
+        "embed": gallery_of(alice)? });
+    let g_cid = cid_of_write(write(alice, POST, g_k, &g)?.ok("gallery post")?);
+    let g_ref = json!({ "uri": g_uri.to_string(), "cid": g_cid });
+    let q = json!({ "$type": POST, "text": "and again", "createdAt": CREATED,
+        "embed": { "$type": "app.bsky.embed.recordWithMedia",
+            "record": { "$type": "app.bsky.embed.record", "record": g_ref },
+            "media": gallery_of(bob)? } });
+    write(bob, POST, q_k, &q)?.ok("gallery quote")?;
+    // Bob reposts; Alice likes and reposts through his repost.
+    let r_uri = space
+        .record(&bob.did, REPOST, r_k)
+        .map_err(|e| e.to_string())?;
+    let r = json!({ "$type": REPOST, "subject": g_ref, "createdAt": CREATED });
+    let r_cid = cid_of_write(write(bob, REPOST, r_k, &r)?.ok("repost")?);
+    let via = json!({ "uri": r_uri.to_string(), "cid": r_cid });
+    let l = json!({ "$type": LIKE, "subject": g_ref, "createdAt": CREATED, "via": via });
+    write(alice, LIKE, l_k, &l)?.ok("like via")?;
+    let rr = json!({ "$type": REPOST, "subject": g_ref, "createdAt": CREATED, "via": via });
+    write(alice, REPOST, rr_k, &rr)?.ok("repost via")?;
+    // A via naming Bob's repost in the first group, where Bob no longer is:
+    // the PDS can't tell, so the app must.
+    let elsewhere = group_space(&alice.did, SKEY)
+        .map_err(|e| e.to_string())?
+        .record(&bob.did, REPOST, "3mbaaaaaaaab6")
+        .map_err(|e| e.to_string())?;
+    let bad = json!({ "$type": LIKE, "subject": g_ref, "createdAt": CREATED,
+        "via": { "uri": elsewhere.to_string(), "cid": r_cid } });
+    let bad_w = write(bob, LIKE, bad_k, &bad)?;
+
+    let synced = sync(pds, dir, &space, bob, None)?;
+    let mut kinds = Vec::new();
+    let mut refused = Vec::new();
+    for (u, v) in umbrae_records(&space, &synced) {
+        match (u.collection(), u.rkey(), v) {
+            (_, k, Ok(Some(Record::Post(p)))) if k == g_k && p.has_embed && p.quote.is_none() => {
+                kinds.push("gallery")
+            }
+            (_, k, Ok(Some(Record::Post(p))))
+                if k == q_k && p.quote.as_ref().and_then(|q| q.target.hidden()) == Some(&g_uri) =>
+            {
+                kinds.push("quote with gallery")
+            }
+            (_, k, Ok(Some(Record::Repost(_)))) if k == r_k => kinds.push("repost"),
+            (_, k, Ok(Some(Record::Like(x))))
+                if k == l_k && x.subject.target.hidden() == Some(&g_uri) =>
+            {
+                kinds.push("like via")
+            }
+            (_, k, Ok(Some(Record::Repost(_)))) if k == rr_k => kinds.push("repost via"),
+            (_, k, Err(e)) if k == bad_k => refused.push(e),
+            (c, k, other) => refused.push(format!("unexpected {c} {k} {other:?}")),
+        }
+    }
+    report.check(
+        "media: the PDS takes a gallery post, a quote with gallery media, and likes and reposts with via; Bob's sync validates every one, and refuses only the like whose via names a repost in another group",
+        if kinds.len() == 5
+            && bad_w.status == 200
+            && refused == ["invalid record: a hidden via must be a repost in the same space"]
+        {
+            Ok(kinds.join(", "))
+        } else {
+            Err(format!(
+                "{kinds:?}; refused {refused:?}; bad via write HTTP {} {}",
+                bad_w.status,
+                bad_w.error_name()
+            ))
+        },
+    );
+    Ok(())
+}
