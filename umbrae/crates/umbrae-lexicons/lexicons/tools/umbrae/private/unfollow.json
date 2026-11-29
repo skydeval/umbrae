@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.unfollow",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Stop following a private account. The app records the unfollow and drops any pending request from the caller. From then on none of the owner's approvals of the caller count until the caller requests again, and then only approvals the app first sees after that request. Accepted from any caller, blocked or not, and with nothing to undo. Served and authenticated as tools.umbrae.private.requestFollow (lxm this method).",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "actor"
+          ],
+          "properties": {
+            "actor": {
+              "type": "string",
+              "format": "did",
+              "description": "The private account."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "state"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "knownValues": [
+                "owner",
+                "allowed",
+                "requested",
+                "none"
+              ],
+              "description": "The caller's new state, as tools.umbrae.private.getAccess answers it."
+            },
+            "following": {
+              "type": "boolean",
+              "description": "As in tools.umbrae.private.getAccess; false after an unfollow."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "AccountNotFound",
+          "description": "Not a private account this app serves."
+        }
+      ]
+    }
+  }
+}

@@ -153,6 +153,9 @@ pub const PRIVATE_REGISTER: &str = "tools.umbrae.private.register";
 pub const PRIVATE_UNREGISTER: &str = "tools.umbrae.private.unregister";
 pub const PRIVATE_REQUEST_FOLLOW: &str = "tools.umbrae.private.requestFollow";
 pub const PRIVATE_WITHDRAW_REQUEST: &str = "tools.umbrae.private.withdrawRequest";
+/// A follower stops following: none of the owner's approvals of it count
+/// until it requests again.
+pub const PRIVATE_UNFOLLOW: &str = "tools.umbrae.private.unfollow";
 pub const PRIVATE_LIST_REQUESTS: &str = "tools.umbrae.private.listRequests";
 pub const PRIVATE_GET_ACCESS: &str = "tools.umbrae.private.getAccess";
 pub const PRIVATE_LIST_RECORDS: &str = "tools.umbrae.private.listRecords";
@@ -383,6 +386,10 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/private/withdrawRequest.json"),
     ),
     (
+        PRIVATE_UNFOLLOW,
+        include_str!("../lexicons/tools/umbrae/private/unfollow.json"),
+    ),
+    (
         PRIVATE_LIST_REQUESTS,
         include_str!("../lexicons/tools/umbrae/private/listRequests.json"),
     ),
@@ -567,6 +574,7 @@ mod tests {
             PRIVATE_MOVE,
             PRIVATE_REQUEST_FOLLOW,
             PRIVATE_WITHDRAW_REQUEST,
+            PRIVATE_UNFOLLOW,
             PRIVATE_LIST_REQUESTS,
             PRIVATE_GET_ACCESS,
             PRIVATE_LIST_RECORDS,
@@ -576,6 +584,33 @@ mod tests {
         ] {
             assert!(get(nsid).is_some(), "{nsid}");
         }
+        // Unfollowing: the method, `following` beside every state answer,
+        // and departures naming approval keys.
+        let unfollow: Value = serde_json::from_str(get(PRIVATE_UNFOLLOW).unwrap()).unwrap();
+        assert_eq!(unfollow["defs"]["main"]["type"], "procedure");
+        for nsid in [PRIVATE_UNFOLLOW, PRIVATE_REQUEST_FOLLOW] {
+            let v: Value = serde_json::from_str(get(nsid).unwrap()).unwrap();
+            let out = &v["defs"]["main"]["output"]["schema"];
+            assert_eq!(out["properties"]["following"]["type"], "boolean", "{nsid}");
+            assert_eq!(out["required"], serde_json::json!(["state"]), "{nsid}");
+        }
+        let access: Value = serde_json::from_str(get(PRIVATE_GET_ACCESS).unwrap()).unwrap();
+        let out = &access["defs"]["main"]["output"]["schema"];
+        assert_eq!(out["properties"]["following"]["type"], "boolean");
+        assert_eq!(out["required"], serde_json::json!(["state"]));
+        let requests: Value = serde_json::from_str(get(PRIVATE_LIST_REQUESTS).unwrap()).unwrap();
+        let out = &requests["defs"]["main"]["output"]["schema"];
+        assert_eq!(out["required"], serde_json::json!(["requests"]));
+        assert_eq!(
+            out["properties"]["departures"]["items"]["ref"],
+            "#departure"
+        );
+        let d = &requests["defs"]["departure"];
+        assert_eq!(
+            d["properties"]["approvals"]["items"]["format"],
+            "record-key"
+        );
+        assert_eq!(d["required"], serde_json::json!(["did", "approvals"]));
         let records: Value = serde_json::from_str(get(PRIVATE_GET_RECORDS).unwrap()).unwrap();
         assert!(records["defs"]["record"].is_object());
         assert!(records["defs"]["notFound"].is_object());

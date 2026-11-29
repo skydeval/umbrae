@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.7] - 2026-11-29
+
+A follower of a private account can unfollow. The approval stays the owner's record; the serving app records the unfollow, and until the follower requests again none of the owner's approvals of it count.
+
+### Added
+- `tools.umbrae.private.unfollow {actor}` (`PRIVATE_UNFOLLOW`), at the serving app with service auth, like `requestFollow`. Accepted from any caller, blocked or not. It records the unfollow, drops a pending request and answers the caller's new state.
+- `umbrae::private::Unfollowed` (`Standing`, or `Requested(order)`; `#[non_exhaustive]`), `approved_followers_since(space, records, unfollows)` and `departed_approvals(space, records, unfollows)`. An unfollow stands until the account requests again; then only approvals the app first saw after that request count. Every comparison uses the app's own order of events, never `createdAt` or a record key, and an approval with no sighting fails closed. `approved_followers` is unchanged.
+- `listRequests` output: optional `departures`, `[{did, approvals: [rkey]}]`, the owner's approvals that no longer count. The owner's client deletes exactly those keys and shows no notice. A listed key never counts again.
+- `getAccess` and `requestFollow` output: optional `following`, true only for an allowed caller that passes `#approvedFollowers`. Clients show "Following" and "Unfollow" only then.
+- Interop coverage on both PDSes: Erin approved, then unfollowing (the approval still synced, her write refused), approved again unasked (it doesn't count), asking again and withdrawing, approved anew (it counts), and the owner's client deleting exactly the departures' keys, the new approval surviving; a hidden-blocked account's unfollow recorded and listed as a departure, though its request never is.
+
+### Changed
+- `requestFollow` takes a request from any caller that isn't following, even one the owner's other rules admit. Its description names approval records, not the followers space.
+- Docs: private-accounts.md has unfollowing, departures and `following`. Lexicons are republished with this release.
+
 ## [0.10.6] - 2026-11-28
 
 0.10.2 to 0.10.5 were built and tested as separate steps and are released together in 0.10.6. They have no tags of their own.
@@ -403,7 +418,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.6...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.7...HEAD
+[0.10.7]: https://github.com/skydeval/umbrae/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
 [0.10.5]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
 [0.10.4]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6

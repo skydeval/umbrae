@@ -36,6 +36,14 @@
             },
             "cursor": {
               "type": "string"
+            },
+            "departures": {
+              "type": "array",
+              "description": "Accounts that unfollowed while the owner still holds approvals of them that no longer count. Only on a call without a cursor, up to limit accounts. The owner's client deletes exactly the listed approval keys, never an account's other approvals, and shows no notice. A listed key never counts again.",
+              "items": {
+                "type": "ref",
+                "ref": "#departure"
+              }
             }
           }
         }
@@ -65,6 +73,27 @@
         "createdAt": {
           "type": "string",
           "format": "datetime"
+        }
+      }
+    },
+    "departure": {
+      "type": "object",
+      "required": [
+        "did",
+        "approvals"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        },
+        "approvals": {
+          "type": "array",
+          "description": "Record keys of the owner's tools.umbrae.private.approval records of this account that no longer count.",
+          "items": {
+            "type": "string",
+            "format": "record-key"
+          }
         }
       }
     }

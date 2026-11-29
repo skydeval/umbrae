@@ -35,6 +35,10 @@
                 "none"
               ],
               "description": "owner: the caller is the account. allowed: the caller passes its rules now. requested: a follow request is waiting. none: anything else."
+            },
+            "following": {
+              "type": "boolean",
+              "description": "True only when state is allowed and the caller passes the owner's #approvedFollowers rule: an approval of it counts, and the rules hold that rule. Clients show Following and Unfollow only then. Absent means false."
             }
           }
         }

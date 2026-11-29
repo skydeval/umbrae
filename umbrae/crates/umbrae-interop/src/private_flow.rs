@@ -10,7 +10,9 @@
 //! followers: Bob, from Alice's approval until she deletes it. Carol is
 //! outside. The app knows the approvals only from its own syncs of the
 //! private space, made with its attestation and no delegation, and
-//! `approved_followers`; notifications tell it when to sync.
+//! `approved_followers_since`, with the unfollows it recorded and its first
+//! sighting of each record; notifications tell it when to sync. Erin
+//! follows, unfollows, and follows again; Dave, hidden-blocked, unfollows.
 //!
 //! Alice's public history moves in as a client's mover moves it, looking up
 //! each space copy first. Bob and Carol interact, Bob loses access, and
@@ -27,15 +29,15 @@ use base64::Engine as _;
 use p256::ecdsa::SigningKey;
 use rand_core::OsRng;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use umbrae::access::hidden_blocks;
 use umbrae::placement::{leaks_hidden, like_space, reply_space};
 use umbrae::private::{
-    approved_followers, can_view_private, going_public_value, interaction_counts, stays_private,
-    PrivateInputs,
+    approved_followers, approved_followers_since, can_view_private, departed_approvals,
+    going_public_value, interaction_counts, stays_private, PrivateInputs, Unfollowed,
 };
 use umbrae::space::{blocks_space, check_private_policy, private_space, private_uri, public_uri};
 use umbrae::{Tri, ViewContext, PRIVATE_SPACE_TYPE};
@@ -120,6 +122,15 @@ impl ViewContext for Everyone {
 /// (`hidden_blocks`), and the follow requests waiting. Never set by hand.
 static HIDDEN: Mutex<Option<(String, BTreeSet<String>)>> = Mutex::new(None);
 static REQUESTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// The unfollows the app recorded, by (owner, account).
+static UNFOLLOWS: Mutex<BTreeMap<(String, String), Unfollowed>> = Mutex::new(BTreeMap::new());
+/// The app's first sighting of each record, by URI, in its own order.
+static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+/// The records of the app's last sync, with their sightings.
+static HELD: Mutex<Vec<(SpaceRecordUri, DMap, Option<u64>)>> = Mutex::new(Vec::new());
+static ORDER: AtomicU64 = AtomicU64::new(0);
+
+type DMap = BTreeMap<String, umbrae_core::drisl::Value>;
 
 /// The app's view context: everyone active, with the owner's hidden blocks
 /// folded into `blocked`, both ways.
@@ -495,9 +506,12 @@ fn shown(space: &SpaceRef, s: &Synced) -> BTreeSet<SpaceRecordUri> {
 }
 
 /// The app's table of approved followers, from one of its syncs: the
-/// owner's approvals, through `approved_followers`.
+/// owner's approvals with the app's first sighting of each, through
+/// `approved_followers_since` and the unfollows it recorded. A record gone
+/// from the sync loses its sighting, so one that comes back is seen afresh.
+/// The app drops a request once its account is approved.
 fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
-    let records: Vec<(SpaceRecordUri, _)> = s
+    let records: Vec<(SpaceRecordUri, DMap)> = s
         .repos
         .iter()
         .flat_map(|(did, rs)| {
@@ -509,9 +523,120 @@ fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
             })
         })
         .collect();
-    let set = approved_followers(space, records.iter().map(|(u, v)| (u, v)));
+    let now = tick();
+    let mut seen = SEEN.lock().unwrap();
+    seen.retain(|u, _| records.iter().any(|(r, _)| r.to_string() == *u));
+    let held: Vec<(SpaceRecordUri, DMap, Option<u64>)> = records
+        .into_iter()
+        .map(|(u, v)| {
+            let at = *seen.entry(u.to_string()).or_insert(now);
+            (u, v, Some(at))
+        })
+        .collect();
+    drop(seen);
+    let set = approved_followers_since(
+        space,
+        held.iter().map(|(u, v, s)| (u, v, *s)),
+        &UNFOLLOWS.lock().unwrap(),
+    );
     *ALLOWED.lock().unwrap() = set.clone();
+    *HELD.lock().unwrap() = held;
+    REQUESTS.lock().unwrap().retain(|d| !set.contains(d));
     set
+}
+
+/// The app's order of events: one counter for requests and sightings.
+fn tick() -> u64 {
+    ORDER.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// Whether `viewer` follows `owner`: allowed, and passing
+/// `#approvedFollowers` in the owner's rules (or there are none).
+fn following(owner: &str, viewer: &str) -> bool {
+    let rules = RULES.lock().unwrap().clone();
+    let has_rule = rules
+        .as_ref()
+        .is_none_or(|r| r.allow.contains(&Rule::ApprovedFollowers));
+    get_access(owner, viewer) == "allowed" && has_rule && ALLOWED.lock().unwrap().contains(viewer)
+}
+
+/// The stand-in's `requestFollow {actor}` by `caller`: taken from any
+/// account that isn't following, whatever other rules admit it. After an
+/// unfollow, the account has asked again from now on.
+fn request_follow(owner: &str, caller: &str) -> (&'static str, bool) {
+    if !following(owner, caller) {
+        REQUESTS.lock().unwrap().insert(caller.to_owned());
+        let key = (owner.to_owned(), caller.to_owned());
+        let mut u = UNFOLLOWS.lock().unwrap();
+        if u.contains_key(&key) {
+            u.insert(key, Unfollowed::Requested(tick()));
+        }
+    }
+    let state = match get_access(owner, caller) {
+        "allowed" => "allowed",
+        _ => "requested",
+    };
+    (state, following(owner, caller))
+}
+
+/// The stand-in's `unfollow {actor}` by `caller`: accepted from anyone,
+/// recorded as standing, the pending request dropped, answered with the
+/// caller's new state. Approved followers are recomputed from the app's
+/// last sync at once.
+fn unfollow(space: &SpaceRef, caller: &str) -> (&'static str, bool) {
+    let owner = space.authority();
+    if caller != owner {
+        UNFOLLOWS
+            .lock()
+            .unwrap()
+            .insert((owner.to_owned(), caller.to_owned()), Unfollowed::Standing);
+        REQUESTS.lock().unwrap().remove(caller);
+        recompute(space);
+    }
+    (get_access(owner, caller), following(owner, caller))
+}
+
+/// The stand-in's `withdrawRequest {actor}`: a pending request goes, and an
+/// account that had unfollowed is standing again.
+fn withdraw_request(space: &SpaceRef, caller: &str) {
+    if REQUESTS.lock().unwrap().remove(caller) {
+        let key = (space.authority().to_owned(), caller.to_owned());
+        let mut u = UNFOLLOWS.lock().unwrap();
+        if u.contains_key(&key) {
+            u.insert(key, Unfollowed::Standing);
+        }
+        drop(u);
+        recompute(space);
+    }
+}
+
+/// Approved followers again from the records of the app's last sync.
+fn recompute(space: &SpaceRef) {
+    let held = HELD.lock().unwrap().clone();
+    let set = approved_followers_since(
+        space,
+        held.iter().map(|(u, v, s)| (u, v, *s)),
+        &UNFOLLOWS.lock().unwrap(),
+    );
+    *ALLOWED.lock().unwrap() = set;
+}
+
+/// The stand-in's `listRequests` for the owner: the requests waiting, and
+/// the departures from the app's last sync, by approval key. A
+/// hidden-blocked account's request is never listed; its departure is.
+fn list_requests(space: &SpaceRef) -> (BTreeSet<String>, BTreeMap<String, Vec<String>>) {
+    let held = HELD.lock().unwrap().clone();
+    let departures = departed_approvals(
+        space,
+        held.iter().map(|(u, v, s)| (u, v, *s)),
+        &UNFOLLOWS.lock().unwrap(),
+    );
+    let requests = REQUESTS.lock().unwrap().clone();
+    let requests = requests
+        .into_iter()
+        .filter(|d| AppCtx.blocked(space.authority(), d) != Tri::Yes)
+        .collect();
+    (requests, departures)
 }
 
 /// The notifications since `n` reporting a write to `repo`'s repo, waiting
@@ -1340,7 +1465,7 @@ pub(crate) fn run(
         .collect();
     let set = hidden_blocks(&blocks, recs.iter().map(|(u, v)| (u, v)));
     *HIDDEN.lock().unwrap() = Some((alice.did.clone(), set.clone()));
-    REQUESTS.lock().unwrap().insert(dave.did.clone());
+    let dave_req = request_follow(&alice.did, &dave.did);
     let n = ncalls();
     let dr = space_writes(
         pds,
@@ -1380,10 +1505,46 @@ pub(crate) fn run(
             && dave_calls.iter().all(|x| x.answer == (false, false))
             && !s_hb.writers.contains(&dave.did)
             && after == "requested"
+            && dave_req == ("requested", false)
         {
             Ok(format!("before {before}; {} call(s) for dave, all no; after {after}", dave_calls.len()))
         } else {
-            Err(format!("before {before}; block {}; set {set:?}; dave {}; calls {dave_calls:?}; writers {:?}; after {after}", show(&bw), show(&dr), s_hb.writers))
+            Err(format!("before {before}; block {}; set {set:?}; dave {}; calls {dave_calls:?}; writers {:?}; after {after}; request {dave_req:?}", show(&bw), show(&dr), s_hb.writers))
+        },
+    );
+
+    // ---- Dave, hidden-blocked, unfollows. It's accepted silently and
+    // recorded like anyone's: his pending request goes, he's answered as a
+    // blocked caller is, and his approval, still held, is listed to Alice as
+    // a departure, though his request never was.
+    let (reqs_before, _) = list_requests(&space);
+    let dave_held = HELD
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(u, _, _)| u.collection() == PRIVATE_APPROVAL && u.rkey() == dk);
+    let dave_un = unfollow(&space, &dave.did);
+    let (reqs_after, deps) = list_requests(&space);
+    let recorded = UNFOLLOWS
+        .lock()
+        .unwrap()
+        .get(&(alice.did.clone(), dave.did.clone()))
+        .copied();
+    let pending = REQUESTS.lock().unwrap().contains(&dave.did);
+    report.check(
+        "private: a hidden-blocked account unfollows: accepted silently and answered none, not following, as a blocked caller; recorded as standing, his pending request dropped; his request was never listed to Alice, but his still-held approval is, as a departure by its key",
+        if dave_held
+            && !reqs_before.contains(&dave.did)
+            && dave_un == ("none", false)
+            && recorded == Some(Unfollowed::Standing)
+            && !pending
+            && !reqs_after.contains(&dave.did)
+            && deps.get(&dave.did) == Some(&vec![dk.to_owned()])
+            && get_access(&alice.did, &dave.did) == "none"
+        {
+            Ok(format!("answer {dave_un:?}; departures {deps:?}"))
+        } else {
+            Err(format!("held {dave_held}; requests {reqs_before:?} then {reqs_after:?}; answer {dave_un:?}; recorded {recorded:?}; pending {pending}; departures {deps:?}"))
         },
     );
     // Dave's approval goes, and the app forgets the block, so the rest of
@@ -1400,6 +1561,209 @@ pub(crate) fn run(
     learn_approvals(&space, &app_sync(pds, dir, &space, &app_client, false)?);
     *HIDDEN.lock().unwrap() = None;
     REQUESTS.lock().unwrap().clear();
+
+    // ---- Erin unfollows. Approved, she passes; she unfollows, and though
+    // Alice's approval is still there, it no longer counts. Alice can't
+    // approve her back in unasked. Erin asks again; only the approval Alice
+    // writes after that counts, and Alice's client deletes exactly the
+    // departures' keys, which leaves the new one.
+    let erin = create_account(pds, "pverin")?;
+    let (e1, e2, e3) = ("3mbpaaaaaaa3a", "3mbpaaaaaaa3b", "3mbpaaaaaaa3c");
+    let (w1, w2, w3) = ("3mbpaaaaaaa3d", "3mbpaaaaaaa3e", "3mbpaaaaaaa3f");
+    // A reply by Erin in Alice's space, and the app's answers for her.
+    let erin_writes = |rkey: &str, text: &str| -> Result<(Resp, Vec<Call>), String> {
+        let n = ncalls();
+        let r = space_writes(
+            pds,
+            &erin,
+            &space,
+            vec![screate(
+                BSKY_POST,
+                rkey,
+                &json!({ "$type": BSKY_POST, "text": text, "createdAt": CREATED, "reply": { "root": pref, "parent": pref } }),
+            )],
+            None,
+        )?;
+        settle();
+        let c = calls_since(n)
+            .into_iter()
+            .filter(|x| x.repo.as_deref() == Some(erin.did.as_str()))
+            .collect();
+        Ok((r, c))
+    };
+    let approve_erin = |rkey: &str| -> Result<(), String> {
+        space_writes(
+            pds,
+            &alice,
+            &space,
+            vec![screate(PRIVATE_APPROVAL, rkey, &approval(&erin.did))],
+            None,
+        )?
+        .ok("approve erin")?;
+        settle();
+        Ok(())
+    };
+    let learn = || -> Result<(Synced, BTreeSet<String>), String> {
+        let s = app_sync(pds, dir, &space, &app_client, false)?;
+        let set = learn_approvals(&space, &s);
+        Ok((s, set))
+    };
+    let state = || {
+        (
+            get_access(&alice.did, &erin.did),
+            following(&alice.did, &erin.did),
+        )
+    };
+    let erin_w1 = space
+        .record(&erin.did, BSKY_POST, w1)
+        .map_err(|e| e.to_string())?;
+
+    approve_erin(e1)?;
+    learn()?;
+    let in1 = state();
+    let (r1w, c1) = erin_writes(w1, "erin inside")?;
+    let (s1, _) = learn()?;
+    report.check(
+        "private unfollow: Alice approves Erin; Erin is allowed and following; her reply is asked and answered write, she's tracked, and it shows",
+        if in1 == ("allowed", true)
+            && r1w.status == 200
+            && !c1.is_empty()
+            && c1.iter().all(|x| x.answer == (false, true))
+            && s1.writers.contains(&erin.did)
+            && shown(&space, &s1).contains(&erin_w1)
+        {
+            Ok(format!("{in1:?}; {} call(s)", c1.len()))
+        } else {
+            Err(format!("{in1:?}; {}; calls {c1:?}; writers {:?}", show(&r1w), s1.writers))
+        },
+    );
+
+    let un = unfollow(&space, &erin.did);
+    let (s2, since) = learn()?;
+    let plain = {
+        let held = HELD.lock().unwrap();
+        approved_followers(&space, held.iter().map(|(u, v, _)| (u, v)))
+    };
+    let e1_held = has(&s2, &alice.did, PRIVATE_APPROVAL, e1).is_some();
+    let w1_shown = shown(&space, &s2).contains(&erin_w1);
+    let (r2w, c2) = erin_writes(w2, "after unfollowing")?;
+    report.check(
+        "private unfollow: Erin unfollows and is answered none, not following; Alice's approval is still in the app's sync and approved_followers still names her, but approved_followers_since doesn't; her reply hides, and her next write is asked and refused",
+        if un == ("none", false)
+            && e1_held
+            && plain.contains(&erin.did)
+            && !since.contains(&erin.did)
+            && state() == ("none", false)
+            && !w1_shown
+            && r2w.status == 200
+            && !c2.is_empty()
+            && c2.iter().all(|x| x.answer == (false, false))
+        {
+            Ok(format!("{un:?}; approval held; {} refused call(s)", c2.len()))
+        } else {
+            Err(format!("{un:?}; held {e1_held}; plain {plain:?}; since {since:?}; shown {w1_shown}; {}; calls {c2:?}", show(&r2w)))
+        },
+    );
+
+    let n_notes = NOTES.lock().unwrap().len();
+    approve_erin(e2)?;
+    let noted = writes_noted(n_notes, &alice.did);
+    let (s3, set3) = learn()?;
+    let (_, deps3) = list_requests(&space);
+    let both = vec![e1.to_owned(), e2.to_owned()];
+    report.check(
+        "private unfollow: Alice approves Erin again, unasked; the approval reaches the app and is synced, yet nothing counts while the unfollow stands, and departures name both keys",
+        if noted >= 1
+            && has(&s3, &alice.did, PRIVATE_APPROVAL, e2).is_some()
+            && !set3.contains(&erin.did)
+            && state() == ("none", false)
+            && deps3.get(&erin.did) == Some(&both)
+        {
+            Ok(format!("{noted} notification(s); departures {deps3:?}"))
+        } else {
+            Err(format!("noted {noted}; approved {set3:?}; departures {deps3:?}"))
+        },
+    );
+
+    let key = (alice.did.clone(), erin.did.clone());
+    let asked1 = request_follow(&alice.did, &erin.did);
+    let after_ask = UNFOLLOWS.lock().unwrap().get(&key).copied();
+    withdraw_request(&space, &erin.did);
+    let after_withdraw = UNFOLLOWS.lock().unwrap().get(&key).copied();
+    let pending_after_withdraw = REQUESTS.lock().unwrap().contains(&erin.did);
+    let asked = request_follow(&alice.did, &erin.did);
+    let (_, set4) = learn()?;
+    let (reqs4, deps4) = list_requests(&space);
+    report.check(
+        "private unfollow: Erin asks again (and withdraws, standing again, and asks once more); she's requested, not following; neither earlier approval counts, she's listed as a request, and departures still name both keys",
+        if asked1 == ("requested", false)
+            && matches!(after_ask, Some(Unfollowed::Requested(_)))
+            && after_withdraw == Some(Unfollowed::Standing)
+            && !pending_after_withdraw
+            && asked == ("requested", false)
+            && matches!(UNFOLLOWS.lock().unwrap().get(&key), Some(Unfollowed::Requested(_)))
+            && !set4.contains(&erin.did)
+            && state() == ("requested", false)
+            && reqs4.contains(&erin.did)
+            && deps4.get(&erin.did) == Some(&both)
+        {
+            Ok(format!("{after_ask:?} / {after_withdraw:?}; requests {reqs4:?}"))
+        } else {
+            Err(format!("{asked1:?} {after_ask:?} {after_withdraw:?} {asked:?}; approved {set4:?}; requests {reqs4:?}; departures {deps4:?}"))
+        },
+    );
+
+    approve_erin(e3)?;
+    let (s5, set5) = learn()?;
+    let (reqs5, deps5) = list_requests(&space);
+    report.check(
+        "private unfollow: Alice approves Erin anew; that approval counts, Erin is allowed and following again, her request is dropped, and departures still name only the two old keys",
+        if has(&s5, &alice.did, PRIVATE_APPROVAL, e3).is_some()
+            && set5.contains(&erin.did)
+            && state() == ("allowed", true)
+            && !reqs5.contains(&erin.did)
+            && deps5.get(&erin.did) == Some(&both)
+        {
+            Ok(format!("departures {deps5:?}"))
+        } else {
+            Err(format!("approved {set5:?}; requests {reqs5:?}; departures {deps5:?}"))
+        },
+    );
+
+    let listed = deps5.get(&erin.did).cloned().unwrap_or_default();
+    let del = space_writes(
+        pds,
+        &alice,
+        &space,
+        listed
+            .iter()
+            .map(|k| sdelete(PRIVATE_APPROVAL, k))
+            .collect(),
+        None,
+    )?;
+    settle();
+    let (s6, set6) = learn()?;
+    let (_, deps6) = list_requests(&space);
+    let (r6w, c6) = erin_writes(w3, "back again")?;
+    report.check(
+        "private unfollow: Alice's client deletes exactly the departures' keys; both old approvals are gone from the app's sync, the new one survives, Erin still follows, departures are empty, and her next write is asked and answered write",
+        if del.status == 200
+            && listed == both
+            && has(&s6, &alice.did, PRIVATE_APPROVAL, e1).is_none()
+            && has(&s6, &alice.did, PRIVATE_APPROVAL, e2).is_none()
+            && has(&s6, &alice.did, PRIVATE_APPROVAL, e3).is_some()
+            && set6.contains(&erin.did)
+            && state() == ("allowed", true)
+            && deps6.is_empty()
+            && r6w.status == 200
+            && !c6.is_empty()
+            && c6.iter().all(|x| x.answer == (false, true))
+        {
+            Ok(format!("deleted {listed:?}; {} call(s) answered write", c6.len()))
+        } else {
+            Err(format!("{}; approved {set6:?}; departures {deps6:?}; {}; calls {c6:?}", show(&del), show(&r6w)))
+        },
+    );
 
     // ---- A public record naming the private URI: the PDS can't stop it,
     // and a client's leak check refuses to write one.

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Ask a private account to approve the caller as a follower. The owner approves by adding the caller to its followers space with putMembers, and refuses by dismissing the request; the app drops a request once it's approved. Served by the account's serving app (the servingApp of its declaration), with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
+      "description": "Ask a private account to approve the caller as a follower. The app takes a request from any caller that isn't following (see tools.umbrae.private.getAccess), even one the owner's other rules already admit. The owner approves with a tools.umbrae.private.approval record in its private space, and refuses by dismissing the request; the app drops a request once it sees an approval. Served by the account's serving app (the servingApp of its declaration), with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -35,6 +35,10 @@
                 "requested",
                 "allowed"
               ]
+            },
+            "following": {
+              "type": "boolean",
+              "description": "As in tools.umbrae.private.getAccess."
             }
           }
         }

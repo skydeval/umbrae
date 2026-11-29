@@ -36,6 +36,13 @@
 //! so a change reaches it while the owner is offline. Only the owner and the
 //! app read them, and the app never serves them, or the rules, to viewers.
 //!
+//! A follower leaves with `tools.umbrae.private.unfollow` at the app. The
+//! unfollow stands until the account requests again ([`Unfollowed`]): until
+//! then none of its approvals count, and after that only those the app first
+//! saw after the request ([`approved_followers_since`]). The approvals left
+//! behind are `listRequests`' departures ([`departed_approvals`]), which the
+//! owner's client deletes by key.
+//!
 //! Going public moves the owner's records back, except those that must
 //! stay: the rules and approvals, every record by another account, and any owner's record that
 //! names, even through another, a record that stays ([`stays_private`]).
@@ -58,7 +65,8 @@ type Map = BTreeMap<String, Value>;
 /// the app can't say right now, and then it grants nothing.
 pub trait PrivateInputs {
     /// Whether `owner` approved `viewer`: at least one of the owner's
-    /// approvals in its private space names them ([`approved_followers`]),
+    /// approvals in its private space names them and counts after any
+    /// unfollow ([`approved_followers_since`]),
     /// from the app's current sync of the space, made with its own
     /// attestation. `Unknown` without a current state.
     fn approved_follower(&self, owner: &str, viewer: &str) -> Tri;
@@ -147,6 +155,108 @@ pub fn approved_followers<'a>(
             _ => None,
         })
         .collect()
+}
+
+/// Where an account stands with an owner after unfollowing it
+/// (`tools.umbrae.private.unfollow`), as the serving app recorded it. An
+/// account with no unfollow on record has no entry, and every approval of
+/// it counts, as in [`approved_followers`].
+///
+/// Times are the app's own order of events, a counter or a monotonic clock
+/// it persists with these entries; never a record's `createdAt` or key,
+/// which the owner's client sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unfollowed {
+    /// None of the account's approvals count: after an unfollow, or after
+    /// it withdrew a request that was still pending.
+    Standing,
+    /// The account requested again at this point in the app's order. Only
+    /// approvals the app first saw after it count.
+    Requested(u64),
+}
+
+impl Unfollowed {
+    /// Whether an approval of the account that the app first saw at `seen`
+    /// counts. `None`, no sighting held, counts as seen before every
+    /// request, so it doesn't: fail closed.
+    pub fn counts(self, seen: Option<u64>) -> bool {
+        match self {
+            Unfollowed::Standing => false,
+            Unfollowed::Requested(at) => seen.is_some_and(|s| s > at),
+        }
+    }
+}
+
+/// The owner's valid approvals in `space`, each with its subject and
+/// whether it counts under `unfollows`.
+fn approvals_since<'a>(
+    space: &SpaceRef,
+    records: impl IntoIterator<Item = (&'a SpaceRecordUri, &'a Map, Option<u64>)>,
+    unfollows: &BTreeMap<(String, String), Unfollowed>,
+) -> Vec<(&'a SpaceRecordUri, String, bool)> {
+    let owner = space.authority();
+    records
+        .into_iter()
+        .filter(|(uri, _, _)| uri.space() == space && uri.collection() == PRIVATE_APPROVAL)
+        .filter_map(
+            |(uri, value, seen)| match validate_private_record(uri, value) {
+                Ok(Some(PrivateRecord::Approval(a))) => {
+                    let counts = unfollows
+                        .get(&(owner.to_owned(), a.subject.clone()))
+                        .is_none_or(|u| u.counts(seen));
+                    Some((uri, a.subject, counts))
+                }
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+/// The owner's approved followers once unfollows are applied: as
+/// [`approved_followers`], but an account with an unfollow on record counts
+/// only through approvals [`Unfollowed::counts`] admits. `records` carry
+/// the app's first sighting of each record in its order of events (`None`
+/// when it holds none). `unfollows` is keyed by (owner, account); entries
+/// of other owners don't apply here.
+///
+/// So an unfollow stands until the account asks again: the owner can't
+/// approve it back in unasked, and an approval in flight across the unfollow
+/// grants nothing.
+pub fn approved_followers_since<'a>(
+    space: &SpaceRef,
+    records: impl IntoIterator<Item = (&'a SpaceRecordUri, &'a Map, Option<u64>)>,
+    unfollows: &BTreeMap<(String, String), Unfollowed>,
+) -> BTreeSet<String> {
+    approvals_since(space, records, unfollows)
+        .into_iter()
+        .filter(|(_, _, counts)| *counts)
+        .map(|(_, subject, _)| subject)
+        .collect()
+}
+
+/// `listRequests`' departures: per account, the record keys of the owner's
+/// valid approvals that don't count because of an unfollow, sorted. The
+/// owner's client deletes exactly these keys, never an account's other
+/// approvals. A key listed here never counts again (standing counts
+/// nothing, and a stale key was seen before any later request), so
+/// deleting it is always safe.
+pub fn departed_approvals<'a>(
+    space: &SpaceRef,
+    records: impl IntoIterator<Item = (&'a SpaceRecordUri, &'a Map, Option<u64>)>,
+    unfollows: &BTreeMap<(String, String), Unfollowed>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (uri, subject, counts) in approvals_since(space, records, unfollows) {
+        if !counts {
+            out.entry(subject).or_default().push(uri.rkey().to_owned());
+        }
+    }
+    for keys in out.values_mut() {
+        keys.sort();
+        keys.dedup();
+    }
+    out
 }
 
 /// The records of private space `space` that stay in it when the owner goes
@@ -704,6 +814,123 @@ mod tests {
         let stay = stays_private(&space, records.iter().map(|(u, v)| (u, v)));
         assert!(stay.contains(&at(ALICE, "3mbqaaaaaaa24")));
         assert!(!stay.contains(&space.record(ALICE, BSKY_POST, "3mbqaaaaaaa28").unwrap()));
+    }
+
+    #[test]
+    fn an_unfollow_stands_until_the_account_asks_again() {
+        let space = private_space(ALICE).unwrap();
+        let at = |rkey: &str| space.record(ALICE, PRIVATE_APPROVAL, rkey).unwrap();
+        let key = |did: &str| (ALICE.to_owned(), did.to_owned());
+        // Bob's approval A1 seen at 10; Carol's at 11; Dan's with no
+        // sighting held.
+        let mut records = vec![
+            (at("3mbqaaaaaaa22"), approval_of(BOB), Some(10)),
+            (at("3mbqaaaaaaa23"), approval_of(CAROL), Some(11)),
+            (at("3mbqaaaaaaa24"), approval_of(DAN), None),
+        ];
+        let mut unfollows = BTreeMap::new();
+        let run = |rs: &[(SpaceRecordUri, Map, Option<u64>)],
+                   u: &BTreeMap<(String, String), Unfollowed>| {
+            (
+                approved_followers_since(&space, rs.iter().map(|(a, b, c)| (a, b, *c)), u),
+                departed_approvals(&space, rs.iter().map(|(a, b, c)| (a, b, *c)), u),
+            )
+        };
+        let plain = |rs: &[(SpaceRecordUri, Map, Option<u64>)]| {
+            approved_followers(&space, rs.iter().map(|(a, b, _)| (a, b)))
+        };
+        // No unfollow on record: every approval counts, as
+        // approved_followers, sighting or not, and nothing departs.
+        let (set, gone) = run(&records, &unfollows);
+        assert_eq!(set, plain(&records));
+        assert_eq!(set, BTreeSet::from([BOB.into(), CAROL.into(), DAN.into()]));
+        assert!(gone.is_empty());
+
+        // Bob unfollows (standing). A1 still exists, and approved_followers
+        // still names him; with unfollows applied he's out, and A1 departs.
+        unfollows.insert(key(BOB), Unfollowed::Standing);
+        let (set, gone) = run(&records, &unfollows);
+        assert!(plain(&records).contains(BOB));
+        assert_eq!(set, BTreeSet::from([CAROL.into(), DAN.into()]));
+        assert_eq!(
+            gone,
+            BTreeMap::from([(BOB.to_owned(), vec!["3mbqaaaaaaa22".to_owned()])])
+        );
+        // Standing counts nothing, however late it's seen: an approval in
+        // flight across the unfollow (A2, seen at 20), or the owner's
+        // unasked re-approval (A3, seen at 30).
+        records.push((at("3mbqaaaaaaa25"), approval_of(BOB), Some(20)));
+        records.push((at("3mbqaaaaaaa26"), approval_of(BOB), Some(30)));
+        let (set, gone) = run(&records, &unfollows);
+        assert!(!set.contains(BOB));
+        assert_eq!(
+            gone[BOB],
+            ["3mbqaaaaaaa22", "3mbqaaaaaaa25", "3mbqaaaaaaa26"]
+        );
+
+        // Bob asks again at 40: nothing seen before counts yet.
+        unfollows.insert(key(BOB), Unfollowed::Requested(40));
+        let (set, gone) = run(&records, &unfollows);
+        assert!(!set.contains(BOB));
+        assert_eq!(gone[BOB].len(), 3);
+        // Alice approves anew (A4, seen at 41): he's back, and only the
+        // three old keys depart; deleting them leaves him in.
+        records.push((at("3mbqaaaaaaa27"), approval_of(BOB), Some(41)));
+        let (set, gone) = run(&records, &unfollows);
+        assert!(set.contains(BOB));
+        assert_eq!(
+            gone[BOB],
+            ["3mbqaaaaaaa22", "3mbqaaaaaaa25", "3mbqaaaaaaa26"]
+        );
+        let listed = gone[BOB].clone();
+        records.retain(|(u, _, _)| !listed.iter().any(|k| k == u.rkey()));
+        let (set, gone) = run(&records, &unfollows);
+        assert!(set.contains(BOB));
+        assert!(gone.is_empty());
+        // A request at the very moment of a sighting doesn't admit it: only
+        // after.
+        assert!(!Unfollowed::Requested(41).counts(Some(41)));
+        assert!(Unfollowed::Requested(41).counts(Some(42)));
+
+        // Bob unfollows again: A4 departs too. A listed key never counts
+        // again, whatever comes next.
+        unfollows.insert(key(BOB), Unfollowed::Standing);
+        let (set, gone) = run(&records, &unfollows);
+        assert!(!set.contains(BOB));
+        assert_eq!(gone[BOB], ["3mbqaaaaaaa27"]);
+        unfollows.insert(key(BOB), Unfollowed::Requested(50));
+        assert!(!run(&records, &unfollows).0.contains(BOB));
+
+        // An approval with no sighting fails closed once an unfollow is on
+        // record: Dan, asked again, still isn't in.
+        unfollows.insert(key(DAN), Unfollowed::Requested(5));
+        let (set, gone) = run(&records, &unfollows);
+        assert!(!set.contains(DAN));
+        assert_eq!(gone[DAN], ["3mbqaaaaaaa24"]);
+
+        // Another owner's unfollow of Carol doesn't apply in Alice's space;
+        // nor does an approval in another space, or one by another author.
+        let mut others = BTreeMap::new();
+        others.insert((BOB.to_owned(), CAROL.to_owned()), Unfollowed::Standing);
+        let bobs = private_space(BOB).unwrap();
+        let mut rs = records.clone();
+        rs.push((
+            bobs.record(BOB, PRIVATE_APPROVAL, "3mbqaaaaaaa28").unwrap(),
+            approval_of(DAN),
+            Some(60),
+        ));
+        rs.push((
+            space
+                .record(BOB, PRIVATE_APPROVAL, "3mbqaaaaaaa29")
+                .unwrap(),
+            approval_of(DAN),
+            Some(60),
+        ));
+        let (set, gone) = run(&rs, &others);
+        assert!(set.contains(CAROL));
+        assert!(gone.is_empty());
+        let (set, _) = run(&rs, &unfollows);
+        assert!(!set.contains(DAN));
     }
 
     #[test]

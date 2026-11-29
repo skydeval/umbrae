@@ -91,12 +91,24 @@ The app answers each input through `PrivateInputs`:
 - A blocked, list-blocked or inactive account sees nothing whatever its approvals say, since blocks are checked first. Clients needn't delete approvals on a block.
 - **Moderators** are never approvals.
 
+### Unfollowing
+
+A follower can't delete the owner's approval, so it unfollows at the app: `tools.umbrae.private.unfollow {actor}`, with service auth (`iss` the caller, `aud` the app, `lxm` the method), like `requestFollow`. The app records the unfollow durably, drops any pending request, and answers the caller's new state with `following`. It's accepted from any caller, blocked or not, even with nothing to undo.
+
+- **The unfollow stands until the account asks again.** Until it calls `requestFollow`, none of its approvals count: not the old one, not one in flight across the unfollow, and not one the owner writes unasked. After the request, only approvals the app first saw after it count. Withdrawing a request that's still pending makes the unfollow stand again. So following again is a fresh request, and the owner approves anew.
+- **Order, not clocks.** The app compares its own order of events, a counter or a monotonic clock it persists with the unfollows: when it took the request, and when it first saw each approval in a sync. Never `createdAt` or a record key, which the owner's client sets. An approval whose first sighting the app doesn't hold counts as seen before every request, so it fails closed; a record that leaves a sync and comes back is seen afresh.
+- **In code:** the app keeps an `Unfollowed` (`Standing`, or `Requested(order)`) per (owner, account), and computes approved followers with `approved_followers_since(space, records, unfollows)`, each record with its first sighting. `approved_followers` is the same with no unfollows.
+- **Departures:** `listRequests`, on a call without a cursor, gives `departures`, `[{did, approvals: [rkey]}]`, from `departed_approvals`: the owner's approvals that no longer count. The owner's client deletes exactly those keys, never an account's other approvals, so a newer approval races nothing. A listed key never counts again, so deleting it is always safe. The owner sees no notice beyond its follower list (its approvals minus the departures) getting shorter.
+- **`following`** on `getAccess`, `requestFollow` and `unfollow` is true only when the caller is allowed and passes `#approvedFollowers` in the owner's rules. Clients show "Following" and "Unfollow" only then. `requestFollow` takes a request from any caller that isn't following, even one the owner's other rules admit.
+- **The other rules are untouched.** An account the owner also admits by `#following`, `#mutuals` or `#list` still sees the posts after unfollowing (`allowed`, `following` false). Otherwise its replies, likes and reposts in the space hide, as on a removal; the client says so first. If the client also wrote a public or hidden follow of the account, "Unfollow" deletes it too.
+- **Blocks:** a publicly blocked account may unfollow, though it can't request. A hidden-blocked account's unfollow is recorded like anyone's and answered as a blocked caller (`none`); its departure is listed to the owner, though its requests never are.
+
 ### Accounts made private before approvals
 
 Under 0.8.1, `#approvedFollowers` read the owner's followers space. The rules' `approvalsInSpace` marks the change:
 - **The serving app upgrades first.** A client copies and switches to approvals only once its serving app reads them. An old app reads the followers space, so a removal made only in approvals would leave the follower admitted there.
-- **Without the marker,** the app may also count followers-space members it holds from a sync less than 24 hours old, and the owner's client runs the copy once at its next start. It re-authorizes first, since the old grant lacks the approval collection.
-- **The copy:** for each member of the followers space with no approval, create one; then rewrite the rules with `approvalsInSpace: true` in the same `applyWrites` as the last batch (at most 199 approvals beside it). Interrupted, it runs again safely. Finished, it never runs again, so a follower removed later isn't approved again from the followers space, which the copy leaves as it is.
+- **Without the marker,** the app may also count followers-space members it holds from a sync less than 24 hours old, except an account with an unfollow on record, unless one of its approvals counts. The owner's client runs the copy once at its next start. It re-authorizes first, since the old grant lacks the approval collection.
+- **The copy:** it reads `listRequests` first and skips every account in its requests or departures (a dismissed request stays listed until it's withdrawn or approved). For each other member of the followers space with no approval, create one; then rewrite the rules with `approvalsInSpace: true` in the same `applyWrites` as the last batch (at most 199 approvals beside it). Interrupted, it runs again safely. Finished, it never runs again, so a follower removed later isn't approved again from the followers space, which the copy leaves as it is.
 - **With the marker** (`Rules::approvals_in_space`), approved followers are the approvals only. Accounts going private now write it in their first rules record. Absent and `false` read the same; anything else refuses the record, which then shows the account to the owner alone.
 
 The followers space stays for the hidden profile's `#followersAudience` and the followers audience of hidden posts. It's a separate list from the approvals now.
@@ -160,11 +172,13 @@ A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for 
 - **`tools.umbrae.private.register`** (the owner): the app records that the account is private here and syncs the private space with its own attestation, registering for notifications. That sync carries the rules and the approvals; the app renews it itself, so it needs nothing more from the owner.
 - **`tools.umbrae.private.unregister`** (the owner): the app discards everything it holds for the account and stops answering for its space.
 - **With no current private-space state,** `#approvedFollowers` admits nobody.
-- **Follow requests:** `requestFollow {actor}` (refused for publicly blocked accounts; one from a hidden-blocked account is accepted as from anyone, never listed to the owner, and `getAccess` answers `requested`), `withdrawRequest {actor}`, `listRequests` (the owner only) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` or `none`. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
+- **Follow requests:** `requestFollow {actor}` (refused for publicly blocked accounts; one from a hidden-blocked account is accepted as from anyone, never listed to the owner, and `getAccess` answers `requested`), `withdrawRequest {actor}`, `unfollow {actor}` (see [Unfollowing](#unfollowing)), `listRequests` (the owner only, with its departures) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` or `none`, and `following`. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
+- **Unfollows** are the app's own state, kept as durably as requests, with the first sightings they need, in the same store and transaction.
 - **The profile:** the private space's app is the owner's serving app, which already reads the profile space. If an owner ever splits the two, the profile-delegation grant applies, and `allowedApps` must list the app.
 
 ### Changing serving app
 
+0. Read `listRequests` at the old app and delete every departure, since the unfollows stay behind there. Do the same before an `unregister` the owner means to undo.
 1. `updateSpace` the private space to a policy naming the new app. Until step 2, nobody but the owner reads.
 2. Register at the new app, and add its client ID to a profile space limited by `allowedApps`. The approvals are already in the space, so the new app reads them with no further grant. The new app retries a `SpaceNotFound` once, briefly, in case the policy write and its sync race.
 3. Rewrite the declaration.
@@ -208,6 +222,7 @@ The private space isn't a `tools.umbrae.space`, so the rules for spaces in gener
 - After going public, in-boundary interactions still show only under the rules, so the public thread is thinner than the owner's view of it.
 - A follower removed from an account not yet migrated to approvals may keep access for up to 24 hours, while the app still counts its held copy of the followers space.
 - An older client that rewrites the rules may drop `approvalsInSpace`. Keep every client up to date.
+- Unfollows live at the serving app. If it goes away before the owner's client deletes the departures, a stale approval left behind counts again at the next app. The client deletes departures whenever it reads requests, so the window is short.
 
 ## Scopes
 
