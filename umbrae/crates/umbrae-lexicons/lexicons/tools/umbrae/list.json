@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "A hidden list of accounts, for moderation (mod) or curation (curate). Whoever applies a mod list chooses mute or block, in their listSubscription. block and mute are legacy purposes: they read as mod lists with that default action, and keep their purpose on edit. A personal list sits at a TID key in its owner's only-me space; a list may also live in a group, the owner's own community space or everyone space; a shared list is a tools.umbrae.listSpace space, with this record at key self. Never in a public repo.",
+      "description": "A hidden list of accounts, for moderation (mod), curation (curate) or reference (reference, as in a starter pack). Whoever applies a mod list chooses mute or block, in their listSubscription. block and mute are legacy purposes: they read as mod lists with that default action, and keep their purpose on edit. A personal list sits at a TID key in its owner's only-me space; a list may also live in a group, the owner's own community space or everyone space; a shared list is a tools.umbrae.listSpace space, with this record at key self. Never in a public repo.",
       "key": "any",
       "record": {
         "type": "object",
@@ -20,9 +20,10 @@
               "mod",
               "curate",
               "block",
-              "mute"
+              "mute",
+              "reference"
             ],
-            "description": "mod or curate for new lists; block and mute are legacy."
+            "description": "mod or curate for new lists; reference for a list of actors used only for reference, such as within a starter pack, which isn't applied as moderation and isn't read as a feed; block and mute are legacy."
           },
           "name": {
             "type": "string",
@@ -34,6 +35,20 @@
             "type": "string",
             "maxLength": 3000,
             "maxGraphemes": 300
+          },
+          "descriptionFacets": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "app.bsky.richtext.facet"
+            }
+          },
+          "labels": {
+            "type": "union",
+            "refs": [
+              "com.atproto.label.defs#selfLabels"
+            ],
+            "description": "Self-label values, as on app.bsky.graph.list."
           },
           "avatar": {
             "type": "blob",

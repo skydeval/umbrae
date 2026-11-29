@@ -1,0 +1,70 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.feed.getFeedSkeleton",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A hidden feed generator's skeleton, as app.bsky.feed.getFeedSkeleton for public feeds. Served by the generator's service, with atproto service auth (iss the viewer, aud the service, lxm this method); clients call through their PDS with atproto-proxy set to the generator's service. The service answers only if the viewer may see the generator record, and lists only posts the viewer may see: hidden posts of the same audience, or public posts. It honors each author's public app.bsky.actor.contentVisibilityDeclaration. Ranking is the service's own. Clients hydrate the posts through their serving app, or a community's app, by URI.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "feed"
+        ],
+        "properties": {
+          "feed": {
+            "type": "string",
+            "description": "The tools.umbrae.feedGenerator record's at:space URI."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "feed"
+          ],
+          "properties": {
+            "cursor": {
+              "type": "string"
+            },
+            "feed": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#skeletonFeedPost"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "UnknownFeed",
+          "description": "No such generator, or not one the viewer may see. The same answer for both."
+        }
+      ]
+    },
+    "skeletonFeedPost": {
+      "type": "object",
+      "required": [
+        "post"
+      ],
+      "properties": {
+        "post": {
+          "type": "string",
+          "description": "A post's URI: at:space for a hidden post, at:// for a public one."
+        }
+      }
+    }
+  }
+}

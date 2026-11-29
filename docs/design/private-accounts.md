@@ -3,7 +3,7 @@
 Turning on "private account" makes the whole account permissioned, old posts included. It's a real boundary enforced by spaces, not just "require sign-in".
 
 - **What moves:** posts, reposts and likes, with each post's threadgate and postgate.
-- **What stays public:** follows, blocks and lists.
+- **What stays public:** follows, blocks and lists. Hidden blocks, in the owner's block space, still lock their accounts out.
 - **Who sees:** people who pass the owner's rules, checked live like a block, so a rule change applies to every post at once.
 - **"Followers" means approved followers:** people request and the owner approves. A plain public follow grants nothing.
 - **Reversible:** turning it off moves everything back to public.
@@ -15,7 +15,7 @@ There's no Umbrae service. The records live in the owner's PDS, and a serving ap
 One per account: `private_space(owner)`, a space of type **`tools.umbrae.private`** at key **`self`**, with the owner as authority.
 
 - **Policy:** `managed_policy(app)`, a published `com.atproto.managedspace.policy` naming the owner's serving app. The app checks it with `check_private_policy(space, app, policy)` before syncing or serving.
-- **Collections:** `app.bsky.feed.post`, `app.bsky.feed.repost`, `app.bsky.feed.like`, `app.bsky.feed.threadgate`, `app.bsky.feed.postgate`, `tools.umbrae.private.rules` and `tools.umbrae.private.approval`. The posts, reposts, likes and gates are native, so a move is an exact copy and clients reuse their renderers. `PRIVATE_COLLECTIONS` lists the first six; approvals are `PRIVATE_APPROVAL`, apart, since no public alias names one.
+- **Collections:** `app.bsky.feed.post`, `app.bsky.feed.repost`, `app.bsky.feed.like`, `app.bsky.feed.threadgate`, `app.bsky.feed.postgate`, `tools.umbrae.private.rules`, `tools.umbrae.private.approval` and `com.atproto.label.record` (in-space labels; see [Labels and takedowns](#labels-and-takedowns)). The posts, reposts, likes and gates are native, so a move is an exact copy and clients reuse their renderers. `PRIVATE_COLLECTIONS` lists the first six; approvals are `PRIVATE_APPROVAL`, apart, since no public alias names one. The declared collections only fill in a bare `space:tools.umbrae.private` scope; Umbrae's scopes name theirs.
 - **The type's lexicon** (`type: space`, `key: literal:self`) is published with the others. A PDS resolves it when a client asks for a `space:tools.umbrae.private` scope, and the grant fails if it can't.
 - **Readers:** the serving app alone, as in communities. Its `checkAccess` answers:
   - nothing unless the service auth's `iss` is the space authority, `aud` the app and `lxm` `checkAccess`, and the space is a `tools.umbrae.private` at `self` whose owner has registered there;
@@ -27,7 +27,7 @@ One per account: `private_space(owner)`, a space of type **`tools.umbrae.private
 
 `validate_private_record(uri, value)` checks what the rules use. The PDS validates the native schemas on ordinary writes.
 
-- **Collections:** one of the six or an approval, with `$type` matching. Anything else (the PDS's policy record) is the caller's.
+- **Collections:** one of the six or an approval, with `$type` matching. An in-space label is checked by `validate_space_label`. Anything else (the PDS's policy record) is the caller's.
 - **Keys:** TIDs, except the gates, which sit at their post's key, and `rules`, at `self`.
 - **The owner's records** may name public records by `at://` (moved replies, likes, reposts and quotes of public posts), and records in this space by either form.
 - **Another account's record** counts only if it acts on the owner's thread:
@@ -60,7 +60,7 @@ One per account: `private_space(owner)`, a space of type **`tools.umbrae.private
 
 `can_view_private(viewer, owner, rules, inputs, ctx)` admits the owner, or an account that:
 - passes **any** rule;
-- has no block with the owner either way: blocks, and list blocks (`app.bsky.graph.listblock`) either one subscribes to;
+- has no block with the owner either way: blocks, and list blocks (`app.bsky.graph.listblock`) either one subscribes to. The owner's hidden blocks count too: the app reads the owner's block space on its delegation and folds it into `ViewContext::blocked` (see [Hidden blocks](accounts.md#hidden-blocks)), so `checkAccess` answers no `write` for a hidden-blocked account;
 - is active.
 
 It fails closed:
@@ -160,7 +160,7 @@ A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for 
 - **`tools.umbrae.private.register`** (the owner): the app records that the account is private here and syncs the private space with its own attestation, registering for notifications. That sync carries the rules and the approvals; the app renews it itself, so it needs nothing more from the owner.
 - **`tools.umbrae.private.unregister`** (the owner): the app discards everything it holds for the account and stops answering for its space.
 - **With no current private-space state,** `#approvedFollowers` admits nobody.
-- **Follow requests:** `requestFollow {actor}` (refused for blocked accounts), `withdrawRequest {actor}`, `listRequests` (the owner only) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` or `none`. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
+- **Follow requests:** `requestFollow {actor}` (refused for publicly blocked accounts; one from a hidden-blocked account is accepted as from anyone, never listed to the owner, and `getAccess` answers `requested`), `withdrawRequest {actor}`, `listRequests` (the owner only) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` or `none`. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
 - **The profile:** the private space's app is the owner's serving app, which already reads the profile space. If an owner ever splits the two, the profile-delegation grant applies, and `allowedApps` must list the app.
 
 ### Changing serving app

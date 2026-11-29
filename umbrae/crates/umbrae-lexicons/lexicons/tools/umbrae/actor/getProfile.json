@@ -34,6 +34,10 @@
             "profile": {
               "type": "unknown",
               "description": "The tools.umbrae.profile record value, with its blob refs, without audiences (unless the viewer is the owner). Fetch its blobs with tools.umbrae.actor.getProfileBlob."
+            },
+            "status": {
+              "type": "unknown",
+              "description": "The owner's hidden status: the app.bsky.actor.status record value at self in the profile space, while it's current (before createdAt plus durationMinutes, or the app's own limit without one) and of a status value the app knows. Shown exactly where the profile is. Its thumb comes through getProfileBlob."
             }
           }
         }

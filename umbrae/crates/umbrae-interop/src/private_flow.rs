@@ -31,20 +31,21 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+use umbrae::access::hidden_blocks;
 use umbrae::placement::{leaks_hidden, like_space, reply_space};
 use umbrae::private::{
     approved_followers, can_view_private, going_public_value, interaction_counts, stays_private,
     PrivateInputs,
 };
-use umbrae::space::{check_private_policy, private_space, private_uri, public_uri};
+use umbrae::space::{blocks_space, check_private_policy, private_space, private_uri, public_uri};
 use umbrae::{Tri, ViewContext, PRIVATE_SPACE_TYPE};
 use umbrae_core::cid::Cid;
 use umbrae_core::didkey;
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
-    validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_LIKE, BSKY_POST,
-    BSKY_REPOST, BSKY_THREADGATE, PRIVATE_APPROVAL, PRIVATE_RULES, PRIVATE_RULE_APPROVED_FOLLOWERS,
-    SELF_RKEY,
+    validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_BLOCK, BSKY_LIKE,
+    BSKY_POST, BSKY_REPOST, BSKY_THREADGATE, PRIVATE_APPROVAL, PRIVATE_RULES,
+    PRIVATE_RULE_APPROVED_FOLLOWERS, SELF_RKEY,
 };
 use umbrae_sync::{check, Checked};
 
@@ -112,6 +113,48 @@ impl ViewContext for Everyone {
     }
     fn blocked(&self, _: &str, _: &str) -> Tri {
         Tri::No
+    }
+}
+
+/// The owner's hidden blocks, as the app read them from its block space
+/// (`hidden_blocks`), and the follow requests waiting. Never set by hand.
+static HIDDEN: Mutex<Option<(String, BTreeSet<String>)>> = Mutex::new(None);
+static REQUESTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// The app's view context: everyone active, with the owner's hidden blocks
+/// folded into `blocked`, both ways.
+struct AppCtx;
+impl ViewContext for AppCtx {
+    fn is_active(&self, _: &str) -> Tri {
+        Tri::Yes
+    }
+    fn blocked(&self, a: &str, b: &str) -> Tri {
+        let h = HIDDEN.lock().unwrap();
+        let hit = |x: &str, y: &str| {
+            h.as_ref()
+                .is_some_and(|(owner, set)| owner == x && set.contains(y))
+        };
+        if hit(a, b) || hit(b, a) {
+            Tri::Yes
+        } else {
+            Tri::No
+        }
+    }
+}
+
+/// The stand-in's `getAccess {actor}` for `viewer`: a hidden-blocked
+/// account with a request waiting gets `requested`, as any pending request
+/// does, never a sign of the block.
+fn get_access(owner: &str, viewer: &str) -> &'static str {
+    let rules = RULES.lock().unwrap().clone();
+    if viewer == owner {
+        "owner"
+    } else if can_view_private(Some(viewer), owner, rules.as_ref(), &AppInputs, &AppCtx) {
+        "allowed"
+    } else if REQUESTS.lock().unwrap().contains(viewer) {
+        "requested"
+    } else {
+        "none"
     }
 }
 
@@ -186,13 +229,8 @@ pub(crate) fn handle(
         call.answer = match &call.repo {
             Some(r) => {
                 let rules = RULES.lock().unwrap().clone();
-                let write = can_view_private(
-                    Some(r),
-                    s.authority(),
-                    rules.as_ref(),
-                    &AppInputs,
-                    &Everyone,
-                );
+                let write =
+                    can_view_private(Some(r), s.authority(), rules.as_ref(), &AppInputs, &AppCtx);
                 (false, write)
             }
             None => (
@@ -1248,6 +1286,120 @@ pub(crate) fn run(
             Err(format!("{} calls {c:?} writers {:?} bob held {bob_held} shown {bob_shown}", show(&b2), s3.writers))
         },
     );
+
+    // ---- A hidden block. Dave is approved and passes; Alice then blocks
+    // him in hidden mode. The app reads her block space on her delegation,
+    // folds it into its blocks, and from then on answers no write for him,
+    // so his reply never enters the writer set; his follow request is
+    // taken and getAccess says only "requested".
+    let dave = create_account(pds, "pvdave")?;
+    let dk = "3mbpaaaaaaa2s";
+    space_writes(
+        pds,
+        &alice,
+        &space,
+        vec![screate(PRIVATE_APPROVAL, dk, &approval(&dave.did))],
+        None,
+    )?
+    .ok("approve dave")?;
+    settle();
+    learn_approvals(&space, &app_sync(pds, dir, &space, &app_client, false)?);
+    let before = get_access(&alice.did, &dave.did);
+    let blocks = blocks_space(&alice.did).map_err(|e| e.to_string())?;
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": blocks.space_type(), "skey": blocks.skey(),
+            "policy": { "$type": "com.atproto.personalspace.policy" } }),
+        &alice.auth(),
+    )?
+    .ok("createSpace blocks")?;
+    let bw = pds.post(
+        "com.atproto.space.putRecord",
+        &json!({ "space": blocks.to_string(), "repo": alice.did, "collection": BSKY_BLOCK,
+            "rkey": "3mbpaaaaaaa2t", "record": { "$type": BSKY_BLOCK, "subject": dave.did, "createdAt": CREATED } }),
+        &alice.auth(),
+    )?;
+    let held = sync(
+        pds,
+        dir,
+        &blocks,
+        &alice,
+        Some(&app_client.attest(&alice.did)),
+    )?;
+    let recs: Vec<(SpaceRecordUri, _)> = held
+        .repos
+        .iter()
+        .flat_map(|(did, rs)| {
+            rs.iter().filter_map(|r| {
+                blocks
+                    .record(did, &r.collection, &r.rkey)
+                    .ok()
+                    .map(|u| (u, r.value.clone()))
+            })
+        })
+        .collect();
+    let set = hidden_blocks(&blocks, recs.iter().map(|(u, v)| (u, v)));
+    *HIDDEN.lock().unwrap() = Some((alice.did.clone(), set.clone()));
+    REQUESTS.lock().unwrap().insert(dave.did.clone());
+    let n = ncalls();
+    let dr = space_writes(
+        pds,
+        &dave,
+        &space,
+        vec![screate(
+            BSKY_POST,
+            "3mbpaaaaaaa2u",
+            &json!({ "$type": BSKY_POST, "text": "dave inside", "createdAt": CREATED, "reply": { "root": pref, "parent": pref } }),
+        )],
+        None,
+    )?;
+    settle();
+    let c = calls_since(n);
+    let dave_calls: Vec<_> = c
+        .iter()
+        .filter(|x| x.repo.as_deref() == Some(dave.did.as_str()))
+        .collect();
+    let s_hb = app_sync(pds, dir, &space, &app_client, false)?;
+    let rules = RULES.lock().unwrap().clone();
+    let passes_rules = can_view_private(
+        Some(&dave.did),
+        &alice.did,
+        rules.as_ref(),
+        &AppInputs,
+        &Everyone,
+    );
+    let after = get_access(&alice.did, &dave.did);
+    report.check(
+        "private: a hidden block: Dave, approved, passes the rules; Alice blocks him in her block space, which the app syncs on her delegation; his next write is asked and answered no write, so he isn't tracked, and getAccess after his follow request says only requested",
+        if before == "allowed"
+            && bw.status == 200
+            && set == BTreeSet::from([dave.did.clone()])
+            && passes_rules
+            && dr.status == 200
+            && !dave_calls.is_empty()
+            && dave_calls.iter().all(|x| x.answer == (false, false))
+            && !s_hb.writers.contains(&dave.did)
+            && after == "requested"
+        {
+            Ok(format!("before {before}; {} call(s) for dave, all no; after {after}", dave_calls.len()))
+        } else {
+            Err(format!("before {before}; block {}; set {set:?}; dave {}; calls {dave_calls:?}; writers {:?}; after {after}", show(&bw), show(&dr), s_hb.writers))
+        },
+    );
+    // Dave's approval goes, and the app forgets the block, so the rest of
+    // the flow runs as before.
+    space_writes(
+        pds,
+        &alice,
+        &space,
+        vec![sdelete(PRIVATE_APPROVAL, dk)],
+        None,
+    )?
+    .ok("unapprove dave")?;
+    settle();
+    learn_approvals(&space, &app_sync(pds, dir, &space, &app_client, false)?);
+    *HIDDEN.lock().unwrap() = None;
+    REQUESTS.lock().unwrap().clear();
 
     // ---- A public record naming the private URI: the PDS can't stop it,
     // and a client's leak check refuses to write one.

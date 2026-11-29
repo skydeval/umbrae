@@ -1,0 +1,71 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.feedGenerator",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A hidden feed generator: the Umbrae equivalent of app.bsky.feed.generator, for one audience. Written by the authority of a group, followers, own community or everyone space, at a TID; never in only-me, the profile, the block or a list space. Readers call service's tools.umbrae.feed.getFeedSkeleton for it. Which service may answer depends on the space, and readers check it: in a community, the community's own app; in an everyone space, the published policy's managingApp; in a group or followers space, an app the authority admits. A generator naming any other service is treated as unavailable. Alongside tools.umbrae.feed, which stays author-driven.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "service",
+          "displayName",
+          "createdAt"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "maxLength": 2048,
+            "description": "The did#serviceId service that answers for this feed."
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "maxGraphemes": 24
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 3000,
+            "maxGraphemes": 300
+          },
+          "descriptionFacets": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "app.bsky.richtext.facet"
+            }
+          },
+          "avatar": {
+            "type": "blob",
+            "accept": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ],
+            "maxSize": 1000000
+          },
+          "contentMode": {
+            "type": "string",
+            "knownValues": [
+              "app.bsky.feed.defs#contentModeUnspecified",
+              "app.bsky.feed.defs#contentModeVideo"
+            ]
+          },
+          "labels": {
+            "type": "union",
+            "refs": [
+              "com.atproto.label.defs#selfLabels"
+            ],
+            "description": "Self-label values."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

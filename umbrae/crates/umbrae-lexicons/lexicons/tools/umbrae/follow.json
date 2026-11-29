@@ -17,6 +17,11 @@
             "type": "string",
             "format": "did"
           },
+          "via": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The starter pack this follow came from: a tools.umbrae.starterpack the follower may see (by its at:space URI), or a public app.bsky.graph.starterpack. A public follow made from a hidden pack carries no via."
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime"

@@ -18,9 +18,16 @@
 use crate::community::{community_ref, CommunityRef};
 use crate::labeler::{blob, BlobRef};
 use crate::validate::{
-    bounded, datetime, in_reach, is_datetime, mentions_space_uri, string, Invalid,
+    bounded, datetime, in_reach, is_audience_space, is_datetime, mentions_space_uri, self_labels,
+    string, strong_ref, Invalid, StrongRef, Target,
 };
-use crate::{POST, PROFILE_SKEY, SELF_RKEY, SPACE_TYPE};
+use crate::{
+    BLOCKS_SKEY, BSKY_POST, POST, PRIVATE_SPACE_TYPE, PROFILE_SKEY, SELF_RKEY, SPACE_TYPE,
+    STARTERPACK,
+};
+
+/// A public starter pack, as a follow's `via` may name it.
+const BSKY_STARTERPACK: &str = "app.bsky.graph.starterpack";
 use std::collections::BTreeMap;
 use umbrae_core::drisl::Value;
 use umbrae_core::uri::{is_space_uri, is_valid_did, is_valid_tid, SpaceRecordUri, SpaceRef};
@@ -77,6 +84,14 @@ pub struct Profile {
     /// profile space; `None` for a legacy per-audience copy. Audience types
     /// this version doesn't know are dropped, so they grant nothing.
     pub audiences: Option<Vec<Audience>>,
+    /// A pinned post: a public `app.bsky.feed.post`, a `tools.umbrae.post`
+    /// by the owner in one of its own `tools.umbrae.space` spaces, or the
+    /// owner's `app.bsky.feed.post` in its private space (either form).
+    /// Show it only to a viewer who may see that post
+    /// (`umbrae::profile::can_view_pinned_post`).
+    pub pinned_post: Option<StrongRef>,
+    /// Self-label values, as on the public profile. At most 10.
+    pub labels: Vec<String>,
 }
 
 impl Profile {
@@ -124,6 +139,56 @@ pub struct ProfileLink {
     pub title: Option<String>,
     /// The site's icon, served through space `getBlob`.
     pub icon: Option<BlobRef>,
+}
+
+/// A hidden block: the native `app.bsky.graph.block`, at a TID in its
+/// owner's block space. Nobody but the owner and the apps it hands the
+/// space to reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Block {
+    /// The blocked account, never the owner.
+    pub subject: String,
+    pub created_at: String,
+}
+
+/// A hidden status: the native `app.bsky.actor.status`, at `self` in the
+/// owner's profile space, shown exactly where the profile is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Status {
+    /// Such as [`crate::STATUS_LIVE`]. A value the reader doesn't know
+    /// shows nothing.
+    pub status: String,
+    /// The external embed's https `uri`, if any.
+    pub external: Option<String>,
+    /// The external embed's thumb, served through `getProfileBlob` while
+    /// the status shows.
+    pub thumb: Option<BlobRef>,
+    /// How long it lasts; without it, the reader applies its own limit.
+    pub duration_minutes: Option<i64>,
+    pub created_at: String,
+}
+
+impl Status {
+    /// The blobs the status refers to: its thumb.
+    pub fn blobs(&self) -> impl Iterator<Item = &BlobRef> {
+        self.thumb.iter()
+    }
+}
+
+/// A hidden verification: the native `app.bsky.graph.verification`, by an
+/// audience space's authority, at a TID. A vouch to that audience; a reader
+/// treats it as a verification only from a verifier it trusts, and only
+/// while the subject's current public handle and display name match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Verification {
+    /// The verified account, never the authority.
+    pub subject: String,
+    pub handle: String,
+    pub display_name: String,
+    pub created_at: String,
 }
 
 /// A hidden follow.
@@ -190,9 +255,14 @@ pub(crate) fn profile(m: &Map, uri: &SpaceRecordUri) -> Result<Profile, Invalid>
         }
         None
     };
-    // Audiences name spaces; nothing else in a profile may.
+    // Audiences name spaces, and the pinned post's URI may name a post;
+    // nothing else in a profile may name anything hidden.
+    let pinned_post = pinned_post(m.get("pinnedPost"), space.authority())?;
     let mut rest = m.clone();
     rest.remove("audiences");
+    if let Some(Value::Map(p)) = rest.get_mut("pinnedPost") {
+        p.remove("uri");
+    }
     let m = &rest;
     no_hidden(m)?;
     let website = string(m, "website", 0, 2048, 2048)?;
@@ -220,7 +290,38 @@ pub(crate) fn profile(m: &Map, uri: &SpaceRecordUri) -> Result<Profile, Invalid>
             Some(_) => return Err(Invalid("updatedAt must be an atproto datetime")),
         },
         audiences,
+        pinned_post,
+        labels: self_labels(m.get("labels"))?,
     })
+}
+
+/// A profile's `pinnedPost`: a strong ref to a public `app.bsky.feed.post`,
+/// to `owner`'s `tools.umbrae.post` in one of its own `tools.umbrae.space`
+/// spaces, or to `owner`'s `app.bsky.feed.post` in its private space.
+fn pinned_post(v: Option<&Value>, owner: &str) -> Result<Option<StrongRef>, Invalid> {
+    if v.is_none() {
+        return Ok(None);
+    }
+    let r = strong_ref(v)?;
+    let ok = match &r.target {
+        Target::Public(p) => p.collection == BSKY_POST,
+        Target::Hidden(u) => {
+            let s = u.space();
+            let own = u.author() == owner && s.authority() == owner;
+            let umbrae = s.space_type() == SPACE_TYPE && u.collection() == POST;
+            let private = s.space_type() == PRIVATE_SPACE_TYPE
+                && s.skey() == SELF_RKEY
+                && u.collection() == BSKY_POST;
+            own && (umbrae || private)
+        }
+    };
+    if ok {
+        Ok(Some(r))
+    } else {
+        Err(Invalid(
+            "a pinned post is a public post, or the owner's own hidden or private post",
+        ))
+    }
 }
 
 /// The audience list. Required; may be empty (the owner alone). Groups
@@ -331,6 +432,126 @@ fn links(v: Option<&Value>) -> Result<Vec<ProfileLink>, Invalid> {
         .collect()
 }
 
+pub(crate) fn block(m: &Map, uri: &SpaceRecordUri) -> Result<Block, Invalid> {
+    let space = uri.space();
+    if space.skey() != BLOCKS_SKEY || uri.author() != space.authority() {
+        return Err(Invalid("a hidden block lives in its owner's block space"));
+    }
+    if !is_valid_tid(uri.rkey()) {
+        return Err(Invalid("record key must be a TID"));
+    }
+    no_hidden(m)?;
+    let subject = match m.get("subject") {
+        Some(Value::Text(d)) if is_valid_did(d) && d != space.authority() => d.clone(),
+        _ => return Err(Invalid("a block's subject is a DID other than its owner's")),
+    };
+    Ok(Block {
+        subject,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
+pub(crate) fn verification(m: &Map, uri: &SpaceRecordUri) -> Result<Verification, Invalid> {
+    let space = uri.space();
+    if !is_audience_space(space) || uri.author() != space.authority() {
+        return Err(Invalid(
+            "a verification is by the authority of a group, followers, community or everyone space",
+        ));
+    }
+    if !is_valid_tid(uri.rkey()) {
+        return Err(Invalid("record key must be a TID"));
+    }
+    no_hidden(m)?;
+    let subject = match m.get("subject") {
+        Some(Value::Text(d)) if is_valid_did(d) && d != space.authority() => d.clone(),
+        _ => {
+            return Err(Invalid(
+                "a verification's subject is a DID other than the authority's",
+            ))
+        }
+    };
+    let handle = match m.get("handle") {
+        Some(Value::Text(h)) if is_handle(h) => h.clone(),
+        _ => return Err(Invalid("a verification needs the subject's handle")),
+    };
+    let display_name = match m.get("displayName") {
+        Some(Value::Text(n)) => n.clone(),
+        _ => return Err(Invalid("a verification needs the subject's display name")),
+    };
+    Ok(Verification {
+        subject,
+        handle,
+        display_name,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
+/// The atproto handle syntax: at most 253 characters, two or more labels of
+/// letters, digits and hyphens, none starting or ending with a hyphen, the
+/// last not starting with a digit.
+pub(crate) fn is_handle(h: &str) -> bool {
+    let labels: Vec<&str> = h.split('.').collect();
+    h.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            (1..=63).contains(&l.len())
+                && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+        })
+        && labels
+            .last()
+            .is_some_and(|l| l.as_bytes()[0].is_ascii_alphabetic())
+}
+
+const EXTERNAL: &str = "app.bsky.embed.external";
+
+pub(crate) fn status(m: &Map, uri: &SpaceRecordUri) -> Result<Status, Invalid> {
+    let space = uri.space();
+    if space.skey() != PROFILE_SKEY || uri.author() != space.authority() || uri.rkey() != SELF_RKEY
+    {
+        return Err(Invalid(
+            "a hidden status is its owner's, at self in the profile space",
+        ));
+    }
+    no_hidden(m)?;
+    let status = match m.get("status") {
+        Some(Value::Text(s)) if !s.is_empty() => s.clone(),
+        _ => return Err(Invalid("a status needs a status value")),
+    };
+    let duration_minutes = match m.get("durationMinutes") {
+        None => None,
+        Some(Value::Integer(n)) if *n >= 1 => Some(*n),
+        Some(_) => return Err(Invalid("durationMinutes is a positive integer")),
+    };
+    // The PDS takes any embed here (the union is open); Umbrae takes only
+    // an external one, with an https link.
+    let (external, thumb) = match m.get("embed") {
+        None => (None, None),
+        Some(Value::Map(e)) => {
+            if !matches!(e.get("$type"), Some(Value::Text(t)) if t == EXTERNAL) {
+                return Err(Invalid("a status embed is app.bsky.embed.external only"));
+            }
+            let Some(Value::Map(x)) = e.get("external") else {
+                return Err(Invalid("an external embed needs external"));
+            };
+            let link = match x.get("uri") {
+                Some(Value::Text(u)) if is_https(u) => u.clone(),
+                _ => return Err(Invalid("a status link must be an https URL")),
+            };
+            (Some(link), blob(x.get("thumb"))?)
+        }
+        Some(_) => return Err(Invalid("embed must be an object")),
+    };
+    Ok(Status {
+        status,
+        external,
+        thumb,
+        duration_minutes,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
 pub(crate) fn follow(m: &Map, uri: &SpaceRecordUri) -> Result<Follow, Invalid> {
     let space = uri.space();
     if space.skey() != SELF_RKEY || uri.author() != space.authority() {
@@ -338,7 +559,26 @@ pub(crate) fn follow(m: &Map, uri: &SpaceRecordUri) -> Result<Follow, Invalid> {
             "a hidden follow lives in its owner's only-me space",
         ));
     }
-    no_hidden(m)?;
+    // `via`, as upstream, names the starter pack the follow came from: a
+    // hidden one by its at:space URI, or a public one. Checked, not
+    // returned (`Follow` is exhaustive). Nothing else names a hidden record.
+    let mut rest = m.clone();
+    if let Some(v) = m.get("via") {
+        let via = strong_ref(Some(v))?;
+        let ok = match &via.target {
+            Target::Hidden(u) => {
+                u.space().space_type() == SPACE_TYPE && u.collection() == STARTERPACK
+            }
+            Target::Public(p) => p.collection == BSKY_STARTERPACK,
+        };
+        if !ok {
+            return Err(Invalid("a follow's via is a starter pack"));
+        }
+        if let Some(Value::Map(x)) = rest.get_mut("via") {
+            x.remove("uri");
+        }
+    }
+    no_hidden(&rest)?;
     let subject = match m.get("subject") {
         Some(Value::Text(d)) if is_valid_did(d) => d.clone(),
         _ => return Err(Invalid("a follow's subject must be a DID")),
@@ -805,6 +1045,331 @@ mod tests {
     }
 
     #[test]
+    fn pinned_posts_and_profile_labels() {
+        let cid = Cid::for_drisl(b"post").to_string();
+        let sref = |uri: &str| Value::Map(map(&[("uri", t(uri)), ("cid", t(&cid))]));
+        let at_p = at(crate::PROFILE_SKEY, ALICE, PROFILE, "self");
+        let profile = |pinned: Value| {
+            map(&[
+                ("$type", t(PROFILE)),
+                ("pinnedPost", pinned),
+                ("audiences", Value::Array(vec![])),
+                (
+                    "labels",
+                    Value::Map(map(&[
+                        ("$type", t("com.atproto.label.defs#selfLabels")),
+                        (
+                            "values",
+                            Value::Array(vec![Value::Map(map(&[(
+                                "val",
+                                t("!no-unauthenticated"),
+                            )]))]),
+                        ),
+                    ])),
+                ),
+                ("createdAt", t(NOW)),
+            ])
+        };
+        let private = |author: &str, owner: &str, coll: &str| {
+            SpaceRef::new(owner, crate::PRIVATE_SPACE_TYPE, "self")
+                .unwrap()
+                .record(author, coll, RKEY)
+                .unwrap()
+                .to_string()
+        };
+        let community_post = at(&community(), ALICE, POST, RKEY).to_string();
+        // A public post (anyone's: the public alias of Alice's private post
+        // is one too), Alice's hidden posts in her group, only-me and
+        // community spaces, and her private post.
+        for ok in [
+            format!("at://{BOB}/app.bsky.feed.post/{RKEY}"),
+            format!("at://{ALICE}/app.bsky.feed.post/{RKEY}"),
+            at(GROUP, ALICE, POST, RKEY).to_string(),
+            at("self", ALICE, POST, RKEY).to_string(),
+            community_post,
+            private(ALICE, ALICE, crate::BSKY_POST),
+        ] {
+            match validate_record(&at_p, &profile(sref(&ok))) {
+                Ok(Some(Record::Profile(p))) => {
+                    assert_eq!(p.pinned_post.unwrap().target, Target::parse(&ok).unwrap());
+                    assert_eq!(p.labels, ["!no-unauthenticated"]);
+                }
+                other => panic!("{ok}: {other:?}"),
+            }
+        }
+        // Someone else's hidden post, even in Alice's group; a post in
+        // someone else's space; a hidden non-post; Bob's private post; a
+        // reply by Bob in Alice's private space; a public non-post; a post
+        // in a list space; not a strong ref.
+        let bobs_space = SpaceRef::new(BOB, SPACE_TYPE, GROUP).unwrap();
+        for bad in [
+            sref(&at(GROUP, BOB, POST, RKEY).to_string()),
+            sref(&bobs_space.record(ALICE, POST, RKEY).unwrap().to_string()),
+            sref(&at(GROUP, ALICE, crate::LIKE, RKEY).to_string()),
+            sref(&private(BOB, BOB, crate::BSKY_POST)),
+            sref(&private(BOB, ALICE, crate::BSKY_POST)),
+            sref(&private(ALICE, ALICE, crate::BSKY_LIKE)),
+            sref(&format!("at://{BOB}/app.bsky.feed.like/{RKEY}")),
+            sref(
+                &SpaceRef::new(ALICE, crate::LIST_SPACE_TYPE, GROUP)
+                    .unwrap()
+                    .record(ALICE, POST, RKEY)
+                    .unwrap()
+                    .to_string(),
+            ),
+            t(&at(GROUP, ALICE, POST, RKEY).to_string()),
+        ] {
+            assert!(
+                validate_record(&at_p, &profile(bad.clone())).is_err(),
+                "{bad:?}"
+            );
+        }
+        // The pinned URI is the only hidden one: another beside it refuses.
+        let mut sneaky = sref(&at(GROUP, ALICE, POST, RKEY).to_string());
+        if let Value::Map(m) = &mut sneaky {
+            m.insert("note".into(), t(&at(OTHER, ALICE, POST, RKEY).to_string()));
+        }
+        assert!(validate_record(&at_p, &profile(sneaky)).is_err());
+        // Malformed labels refuse.
+        let mut bad_labels = profile(sref(&at(GROUP, ALICE, POST, RKEY).to_string()));
+        bad_labels.insert("labels".into(), t("spam"));
+        assert!(validate_record(&at_p, &bad_labels).is_err());
+        // A legacy copy pins by the same rule.
+        let mut legacy = profile(sref(&at(GROUP, ALICE, POST, RKEY).to_string()));
+        legacy.remove("audiences");
+        assert!(validate_record(&at(FOLLOWERS_SKEY, ALICE, PROFILE, "self"), &legacy).is_ok());
+    }
+
+    #[test]
+    fn hidden_blocks_live_only_in_the_block_space() {
+        let b = map(&[
+            ("$type", t(crate::BSKY_BLOCK)),
+            ("subject", t(BOB)),
+            ("createdAt", t(NOW)),
+        ]);
+        let blocks =
+            |author: &str, rkey: &str| at(crate::BLOCKS_SKEY, author, crate::BSKY_BLOCK, rkey);
+        assert!(matches!(
+            validate_record(&blocks(ALICE, RKEY), &b),
+            Ok(Some(Record::Block(x))) if x.subject == BOB
+        ));
+        // Not someone else's in Alice's block space; not at self; not in
+        // only-me, a group, followers or the profile space.
+        for uri in [
+            blocks(BOB, RKEY),
+            blocks(ALICE, "self"),
+            at("self", ALICE, crate::BSKY_BLOCK, RKEY),
+            at(GROUP, ALICE, crate::BSKY_BLOCK, RKEY),
+            at(FOLLOWERS_SKEY, ALICE, crate::BSKY_BLOCK, RKEY),
+            at(crate::PROFILE_SKEY, ALICE, crate::BSKY_BLOCK, RKEY),
+        ] {
+            assert!(validate_record(&uri, &b).is_err(), "{uri}");
+        }
+        // The owner as subject, a non-DID, no createdAt, a hidden URI.
+        for (k, v) in [
+            ("subject", Some(t(ALICE))),
+            ("subject", Some(t("bob"))),
+            ("createdAt", None),
+            ("note", Some(t(&at(GROUP, ALICE, POST, RKEY).to_string()))),
+        ] {
+            let mut bad = b.clone();
+            match v {
+                Some(v) => bad.insert(k.into(), v),
+                None => bad.remove(k),
+            };
+            assert!(validate_record(&blocks(ALICE, RKEY), &bad).is_err(), "{k}");
+        }
+        // Nothing else of Umbrae's belongs in the block space.
+        let post = map(&[("$type", t(POST)), ("text", t("hi")), ("createdAt", t(NOW))]);
+        assert_eq!(
+            validate_record(&at(crate::BLOCKS_SKEY, ALICE, POST, RKEY), &post),
+            Err(Invalid("the block space holds only blocks"))
+        );
+        // The PDS's own records there are still the caller's.
+        assert_eq!(
+            validate_record(
+                &at(
+                    crate::BLOCKS_SKEY,
+                    ALICE,
+                    "com.atproto.space.policy",
+                    "self"
+                ),
+                &map(&[])
+            ),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn hidden_status_at_self_in_the_profile_space() {
+        let thumb = Value::Map(map(&[
+            ("$type", t("blob")),
+            ("ref", Value::Link(Cid::for_drisl(b"thumb"))),
+            ("mimeType", t("image/jpeg")),
+            ("size", Value::Integer(1000)),
+        ]));
+        let external = |uri: &str, thumb: Option<Value>| {
+            let mut x = map(&[
+                ("uri", t(uri)),
+                ("title", t("live")),
+                ("description", t("")),
+            ]);
+            if let Some(th) = thumb {
+                x.insert("thumb".into(), th);
+            }
+            Value::Map(map(&[
+                ("$type", t("app.bsky.embed.external")),
+                ("external", Value::Map(x)),
+            ]))
+        };
+        let s = |embed: Option<Value>| {
+            let mut m = map(&[
+                ("$type", t(crate::BSKY_STATUS)),
+                ("status", t(crate::STATUS_LIVE)),
+                ("durationMinutes", Value::Integer(60)),
+                ("createdAt", t(NOW)),
+            ]);
+            if let Some(e) = embed {
+                m.insert("embed".into(), e);
+            }
+            m
+        };
+        let here = at(crate::PROFILE_SKEY, ALICE, crate::BSKY_STATUS, "self");
+        match validate_record(
+            &here,
+            &s(Some(external(
+                "https://example.com/live",
+                Some(thumb.clone()),
+            ))),
+        ) {
+            Ok(Some(Record::Status(x))) => {
+                assert_eq!(x.status, crate::STATUS_LIVE);
+                assert_eq!(x.duration_minutes, Some(60));
+                assert_eq!(x.external.as_deref(), Some("https://example.com/live"));
+                assert_eq!(x.blobs().count(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(validate_record(&here, &s(None)).is_ok());
+        // Only at self, by the owner, in the profile space.
+        for uri in [
+            at(crate::PROFILE_SKEY, ALICE, crate::BSKY_STATUS, RKEY),
+            at(crate::PROFILE_SKEY, BOB, crate::BSKY_STATUS, "self"),
+            at(FOLLOWERS_SKEY, ALICE, crate::BSKY_STATUS, "self"),
+            at("self", ALICE, crate::BSKY_STATUS, "self"),
+        ] {
+            assert!(validate_record(&uri, &s(None)).is_err(), "{uri}");
+        }
+        // Images and record embeds, which the PDS takes; a non-https link;
+        // a thumb that isn't an image; a hidden URI in the link.
+        let images = Value::Map(map(&[
+            ("$type", t("app.bsky.embed.images")),
+            ("images", Value::Array(vec![])),
+        ]));
+        let record = Value::Map(map(&[
+            ("$type", t("app.bsky.embed.record")),
+            (
+                "record",
+                Value::Map(map(&[
+                    ("uri", t(&format!("at://{ALICE}/app.bsky.feed.post/{RKEY}"))),
+                    ("cid", t(&Cid::for_drisl(b"p").to_string())),
+                ])),
+            ),
+        ]));
+        let pdf = Value::Map(map(&[
+            ("$type", t("blob")),
+            ("ref", Value::Link(Cid::for_drisl(b"pdf"))),
+            ("mimeType", t("application/pdf")),
+            ("size", Value::Integer(10)),
+        ]));
+        let leaky = format!("https://app.example/?u={}", at(GROUP, ALICE, POST, RKEY));
+        for bad in [
+            images,
+            record,
+            external("http://example.com/live", None),
+            external("https://example.com/live", Some(pdf)),
+            external(&leaky, None),
+        ] {
+            assert!(
+                validate_record(&here, &s(Some(bad.clone()))).is_err(),
+                "{bad:?}"
+            );
+        }
+        // durationMinutes is positive; status and createdAt are required.
+        for (k, v) in [
+            ("durationMinutes", Some(Value::Integer(0))),
+            ("durationMinutes", Some(t("60"))),
+            ("status", None),
+            ("createdAt", None),
+        ] {
+            let mut m = s(None);
+            match v {
+                Some(v) => m.insert(k.into(), v),
+                None => m.remove(k),
+            };
+            assert!(validate_record(&here, &m).is_err(), "{k}");
+        }
+    }
+
+    #[test]
+    fn hidden_verifications_by_the_authority_of_an_audience_space() {
+        let v = map(&[
+            ("$type", t(crate::BSKY_VERIFICATION)),
+            ("subject", t(BOB)),
+            ("handle", t("bob.example.com")),
+            ("displayName", t("Bob")),
+            ("createdAt", t(NOW)),
+        ]);
+        // Groups, followers, the authority's community space, everyone.
+        for skey in [GROUP, FOLLOWERS_SKEY, &community(), crate::EVERYONE_SKEY] {
+            assert!(
+                matches!(
+                    validate_record(&at(skey, ALICE, crate::BSKY_VERIFICATION, RKEY), &v),
+                    Ok(Some(Record::Verification(x))) if x.subject == BOB && x.handle == "bob.example.com"
+                ),
+                "{skey}"
+            );
+        }
+        // Never only-me, the profile, the block space; never by a member;
+        // never at self.
+        for uri in [
+            at("self", ALICE, crate::BSKY_VERIFICATION, RKEY),
+            at(crate::PROFILE_SKEY, ALICE, crate::BSKY_VERIFICATION, RKEY),
+            at(GROUP, BOB, crate::BSKY_VERIFICATION, RKEY),
+            at(GROUP, ALICE, crate::BSKY_VERIFICATION, "self"),
+        ] {
+            assert!(validate_record(&uri, &v).is_err(), "{uri}");
+        }
+        // The authority as subject; a bad handle; a missing field; a hidden
+        // URI.
+        for (k, val) in [
+            ("subject", Some(t(ALICE))),
+            ("handle", Some(t("not a handle"))),
+            ("handle", Some(t("localhost"))),
+            ("handle", None),
+            ("displayName", None),
+            ("createdAt", None),
+            ("note", Some(t(&at(GROUP, ALICE, POST, RKEY).to_string()))),
+        ] {
+            let mut bad = v.clone();
+            match val {
+                Some(x) => bad.insert(k.into(), x),
+                None => bad.remove(k),
+            };
+            assert!(
+                validate_record(&at(GROUP, ALICE, crate::BSKY_VERIFICATION, RKEY), &bad).is_err(),
+                "{k}"
+            );
+        }
+        for ok in ["a.b", "xn--b-ufa.example", "a-1.b2.example"] {
+            assert!(is_handle(ok), "{ok}");
+        }
+        for bad in ["a", "-a.b", "a.1b", "a..b", "a_b.c"] {
+            assert!(!is_handle(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn hidden_follows_live_in_only_me() {
         let f = map(&[
             ("$type", t(FOLLOW)),
@@ -829,6 +1394,40 @@ mod tests {
         let mut via = f.clone();
         via.insert("via".into(), t(&at(GROUP, ALICE, POST, RKEY).to_string()));
         assert!(validate_record(&at("self", ALICE, FOLLOW, RKEY), &via).is_err());
+        // via names a starter pack: a hidden one by its at:space URI, or a
+        // public one; never a post, and never another hidden URI beside it.
+        let cid = Cid::for_drisl(b"pack").to_string();
+        let sref = |uri: &str| Value::Map(map(&[("uri", t(uri)), ("cid", t(&cid))]));
+        let hidden_pack = at(GROUP, BOB, crate::STARTERPACK, RKEY).to_string();
+        for ok in [
+            hidden_pack.clone(),
+            format!("at://{BOB}/app.bsky.graph.starterpack/{RKEY}"),
+        ] {
+            let mut m = f.clone();
+            m.insert("via".into(), sref(&ok));
+            assert!(
+                matches!(
+                    validate_record(&at("self", ALICE, FOLLOW, RKEY), &m),
+                    Ok(Some(Record::Follow(x))) if x.subject == BOB
+                ),
+                "{ok}"
+            );
+        }
+        for bad in [
+            sref(&at(GROUP, ALICE, POST, RKEY).to_string()),
+            sref(&format!("at://{BOB}/app.bsky.feed.post/{RKEY}")),
+        ] {
+            let mut m = f.clone();
+            m.insert("via".into(), bad);
+            assert!(validate_record(&at("self", ALICE, FOLLOW, RKEY), &m).is_err());
+        }
+        let mut sneaky = sref(&hidden_pack);
+        if let Value::Map(x) = &mut sneaky {
+            x.insert("note".into(), t(&at(OTHER, ALICE, POST, RKEY).to_string()));
+        }
+        let mut m = f.clone();
+        m.insert("via".into(), sneaky);
+        assert!(validate_record(&at("self", ALICE, FOLLOW, RKEY), &m).is_err());
     }
 
     #[test]

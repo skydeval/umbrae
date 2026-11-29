@@ -23,14 +23,24 @@
 //! - an in-space label (`com.atproto.label.record`) is checked by
 //!   [`crate::validate_space_label`].
 
-use crate::community::{feed, list_subscription, Feed, ListSubscription, MAX_FEEDS_PER_POST};
-use crate::list::{exemption, list, listitem, Exemption, List, ListItem};
-use crate::social::{follow, postgate, profile, threadgate, Follow, Postgate, Profile, Threadgate};
+use crate::community::{
+    feed, feed_generator, list_subscription, Feed, FeedGenerator, ListSubscription,
+    MAX_FEEDS_PER_POST,
+};
+use crate::list::{
+    exemption, list, list_opt_out, listitem, starterpack, Exemption, List, ListItem, ListOptOut,
+    Starterpack,
+};
+use crate::social::{
+    block, follow, postgate, profile, status, threadgate, verification, Block, Follow, Postgate,
+    Profile, Status, Threadgate, Verification,
+};
 use crate::space_label::{validate_space_label, SpaceLabel};
 use crate::{
-    is_community_skey, BOOKMARK, EXEMPTION, FEED, FOLLOW, GROUP, GROUP_RKEY, LIKE, LIST, LISTITEM,
-    LIST_SUBSCRIPTION, POST, POSTGATE, PROFILE, REPOST, SELF_RKEY, SPACE_LABEL, SPACE_TYPE,
-    THREADGATE,
+    is_community_skey, BLOCKS_SKEY, BOOKMARK, BSKY_BLOCK, BSKY_STATUS, BSKY_VERIFICATION,
+    EVERYONE_SKEY, EXEMPTION, FEED, FEED_GENERATOR, FOLLOW, FOLLOWERS_SKEY, GROUP, GROUP_RKEY,
+    LIKE, LIST, LISTITEM, LIST_OPT_OUT, LIST_SUBSCRIPTION, POST, POSTGATE, PROFILE, REPOST,
+    SELF_RKEY, SPACE_LABEL, SPACE_TYPE, STARTERPACK, THREADGATE,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -148,6 +158,12 @@ pub struct Post {
     /// Community feeds it's sent to: `tools.umbrae.feed` records in this
     /// post's community, in any member's space. At most 3.
     pub feeds: Vec<StrongRef>,
+    /// Self-label values (`com.atproto.label.defs#selfLabels`), as on a
+    /// public post: content warnings that apply to the hidden post as they
+    /// do to a public one. At most 10.
+    pub labels: Vec<String>,
+    /// Additional hashtags, as on a public post. At most 8.
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +220,21 @@ pub enum Record {
     /// An in-space label (`com.atproto.label.record`). Whose count is the
     /// reader's rule.
     SpaceLabel(Box<SpaceLabel>),
+    /// A hidden block (native `app.bsky.graph.block`), in the owner's block
+    /// space.
+    Block(Block),
+    /// A hidden status (native `app.bsky.actor.status`), at `self` in the
+    /// owner's profile space.
+    Status(Box<Status>),
+    /// A hidden verification (native `app.bsky.graph.verification`), by an
+    /// audience space's authority.
+    Verification(Box<Verification>),
+    /// A hidden feed generator, by an audience space's authority.
+    FeedGenerator(Box<FeedGenerator>),
+    /// A hidden starter pack, by an audience space's authority.
+    Starterpack(Box<Starterpack>),
+    /// A request to be left out of a hidden reference list.
+    ListOptOut(ListOptOut),
 }
 
 const GALLERY: &str = "app.bsky.embed.gallery";
@@ -247,10 +278,20 @@ pub fn validate_record(uri: &SpaceRecordUri, value: &Map) -> Result<Option<Recor
         FEED,
         LIST_SUBSCRIPTION,
         SPACE_LABEL,
+        BSKY_BLOCK,
+        BSKY_STATUS,
+        BSKY_VERIFICATION,
+        FEED_GENERATOR,
+        STARTERPACK,
+        LIST_OPT_OUT,
     ]
     .contains(&collection)
     {
         return Ok(None);
+    }
+    // The block space holds the owner's blocks and nothing else of Umbrae's.
+    if space.skey() == BLOCKS_SKEY && collection != BSKY_BLOCK {
+        return Err(Invalid("the block space holds only blocks"));
     }
     if collection == SPACE_LABEL {
         return Ok(Some(Record::SpaceLabel(Box::new(validate_space_label(
@@ -271,6 +312,12 @@ pub fn validate_record(uri: &SpaceRecordUri, value: &Map) -> Result<Option<Recor
             Record::Like(like(value, space)?)
         }
         PROFILE => Record::Profile(Box::new(profile(value, uri)?)),
+        BSKY_BLOCK => Record::Block(block(value, uri)?),
+        BSKY_STATUS => Record::Status(Box::new(status(value, uri)?)),
+        BSKY_VERIFICATION => Record::Verification(Box::new(verification(value, uri)?)),
+        FEED_GENERATOR => Record::FeedGenerator(Box::new(feed_generator(value, uri)?)),
+        STARTERPACK => Record::Starterpack(Box::new(starterpack(value, uri)?)),
+        LIST_OPT_OUT => Record::ListOptOut(list_opt_out(value, uri)?),
         FOLLOW => {
             tid_key(uri)?;
             Record::Follow(follow(value, uri)?)
@@ -406,6 +453,13 @@ fn post(m: &Map, space: &SpaceRef) -> Result<Post, Invalid> {
         }
         Some(_) => return Err(Invalid("feeds must be an array of at most 3")),
     };
+    let labels = self_labels(m.get("labels"))?;
+    let tags = tags(m.get("tags"))?;
+    for k in ["labels", "tags"] {
+        if m.get(k).is_some_and(mentions_space_uri) {
+            return Err(Invalid("labels and tags may not name a hidden record"));
+        }
+    }
     Ok(Post {
         text,
         created_at,
@@ -414,7 +468,60 @@ fn post(m: &Map, space: &SpaceRef) -> Result<Post, Invalid> {
         has_embed,
         quote,
         feeds,
+        labels,
+        tags,
     })
+}
+
+const SELF_LABELS: &str = "com.atproto.label.defs#selfLabels";
+
+/// `labels`, when present: `com.atproto.label.defs#selfLabels`, with at
+/// most 10 values of at most 128 bytes each. The values, in order.
+pub(crate) fn self_labels(v: Option<&Value>) -> Result<Vec<String>, Invalid> {
+    let m = match v {
+        None => return Ok(Vec::new()),
+        Some(Value::Map(m)) => m,
+        Some(_) => return Err(Invalid("labels must be selfLabels")),
+    };
+    if !matches!(m.get("$type"), Some(Value::Text(t)) if t == SELF_LABELS) {
+        return Err(Invalid("labels must be selfLabels"));
+    }
+    let values = match m.get("values") {
+        Some(Value::Array(a)) if a.len() <= 10 => a,
+        _ => return Err(Invalid("self-labels are an array of at most 10 values")),
+    };
+    values
+        .iter()
+        .map(|l| match l {
+            Value::Map(l) => match l.get("val") {
+                Some(Value::Text(t)) if t.len() <= 128 => Ok(t.clone()),
+                _ => Err(Invalid(
+                    "a self-label's val is a string of at most 128 bytes",
+                )),
+            },
+            _ => Err(Invalid("a self-label must be an object")),
+        })
+        .collect()
+}
+
+/// `tags`, when present: at most 8 strings of at most 64 graphemes.
+fn tags(v: Option<&Value>) -> Result<Vec<String>, Invalid> {
+    match v {
+        None => Ok(Vec::new()),
+        Some(Value::Array(a)) if a.len() <= 8 => a.iter().map(|t| bounded(t, 0, 640, 64)).collect(),
+        Some(_) => Err(Invalid("tags must be an array of at most 8")),
+    }
+}
+
+/// `facets` or `descriptionFacets`, when present: an array of objects.
+/// Their contents are rendering hints; a facet naming a hidden record is
+/// refused with the record, by the caller's hidden-URI rule.
+pub(crate) fn facets(v: Option<&Value>) -> Result<(), Invalid> {
+    match v {
+        None => Ok(()),
+        Some(Value::Array(a)) if a.iter().all(|f| matches!(f, Value::Map(_))) => Ok(()),
+        Some(_) => Err(Invalid("facets must be an array of objects")),
+    }
 }
 
 const MEDIA: &[&str] = &[
@@ -621,6 +728,15 @@ fn group(m: &Map) -> Result<Group, Invalid> {
         description: string(m, "description", 0, 3000, 300)?,
         created_at: datetime(m, "createdAt")?,
     })
+}
+
+/// Whether `space` is an audience space whose authority writes for others:
+/// a group (a TID key), followers, the authority's own community space, or
+/// everyone. Not only-me, the profile, the block space or any other key.
+pub(crate) fn is_audience_space(space: &SpaceRef) -> bool {
+    let k = space.skey();
+    space.space_type() == SPACE_TYPE
+        && (is_valid_tid(k) || k == FOLLOWERS_SKEY || k == EVERYONE_SKEY || is_community_skey(k))
 }
 
 /// Whether a record in `here` may name a hidden record in `target`: the
@@ -854,6 +970,91 @@ mod tests {
             ),
             Ok(None)
         );
+    }
+
+    fn self_labels_of(vals: &[&str]) -> Value {
+        Value::Map(map(&[
+            ("$type", t("com.atproto.label.defs#selfLabels")),
+            (
+                "values",
+                Value::Array(
+                    vals.iter()
+                        .map(|v| Value::Map(map(&[("val", t(v))])))
+                        .collect(),
+                ),
+            ),
+        ]))
+    }
+
+    #[test]
+    fn self_labels_and_tags_on_posts() {
+        let tags = |ts: &[&str]| Value::Array(ts.iter().map(|x| t(x)).collect());
+        let m = post_with(&[
+            ("labels", self_labels_of(&["nudity", "!no-unauthenticated"])),
+            ("tags", tags(&["art", "🎨"])),
+        ]);
+        match check(POST, BOB, RKEY, &m) {
+            Ok(Some(Record::Post(p))) => {
+                assert_eq!(p.labels, ["nudity", "!no-unauthenticated"]);
+                assert_eq!(p.tags, ["art", "🎨"]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // None of either: empty.
+        match check(POST, BOB, RKEY, &post_with(&[])) {
+            Ok(Some(Record::Post(p))) => assert!(p.labels.is_empty() && p.tags.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        // The limits, as upstream: 10 labels of 128 bytes, 8 tags of 64
+        // graphemes.
+        let ten: Vec<&str> = vec!["x"; 10];
+        assert!(check(
+            POST,
+            BOB,
+            RKEY,
+            &post_with(&[("labels", self_labels_of(&ten))])
+        )
+        .is_ok());
+        let long_tag = "a".repeat(64);
+        let eight = [long_tag.as_str(); 8];
+        assert!(check(POST, BOB, RKEY, &post_with(&[("tags", tags(&eight))])).is_ok());
+        let mut untyped = self_labels_of(&["x"]);
+        if let Value::Map(l) = &mut untyped {
+            l.remove("$type");
+        }
+        let bare_val = Value::Map(map(&[
+            ("$type", t("com.atproto.label.defs#selfLabels")),
+            ("values", Value::Array(vec![t("x")])),
+        ]));
+        let too_long = "a".repeat(129);
+        let wide_tag = "a".repeat(65);
+        // Short enough for either field, so only the hidden-URI rule refuses.
+        let hidden_tag = "at:space/did:plc:x".to_owned();
+        for (k, v) in [
+            ("tags", tags(&[hidden_tag.as_str()])),
+            ("labels", self_labels_of(&[hidden_tag.as_str()])),
+        ] {
+            assert_eq!(
+                check(POST, BOB, RKEY, &post_with(&[(k, v)])),
+                Err(Invalid("labels and tags may not name a hidden record")),
+                "{k}"
+            );
+        }
+        for (k, v) in [
+            ("labels", self_labels_of(&["x"; 11])),
+            ("labels", self_labels_of(&[too_long.as_str()])),
+            ("labels", untyped),
+            ("labels", bare_val),
+            ("labels", t("nudity")),
+            ("tags", tags(&["a"; 9])),
+            ("tags", tags(&[wide_tag.as_str()])),
+            ("tags", t("art")),
+        ] {
+            assert!(
+                check(POST, BOB, RKEY, &post_with(&[(k, v.clone())])).is_err(),
+                "{k} {v:?}"
+            );
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! | one author's records for a community | `c-` and 32 base32 characters ([`community_skey`]) | managedspace naming the community's app, policy published |
 //! | everyone with Umbrae | `everyone` | managedspace, policy published |
 //! | the owner's profile | `profile` | memberspace, as a group, with **no** members |
+//! | the owner's hidden blocks | `blocks` | personalspace |
 //! | a private account (type `tools.umbrae.private`) | `self` | managedspace naming the owner's serving app, policy published |
 //!
 //! A private account's space ([`private_space`]) is read only by its
@@ -73,8 +74,8 @@ use umbrae_core::policy::MemberAccess;
 use umbrae_core::policy::{ManagedPolicy, MemberPolicy, Policy};
 use umbrae_core::uri::{is_valid_tid, SpaceRecordUri, SpaceRef, UriError};
 use umbrae_lexicons::{
-    community_skey, is_community_skey, CommunityRef, PublicUri, EVERYONE_SKEY, FOLLOWERS_SKEY,
-    LIST_SPACE_TYPE, PRIVATE_SPACE_TYPE, PROFILE_SKEY, SELF_RKEY, SPACE_TYPE,
+    community_skey, is_community_skey, CommunityRef, PublicUri, BLOCKS_SKEY, EVERYONE_SKEY,
+    FOLLOWERS_SKEY, LIST_SPACE_TYPE, PRIVATE_SPACE_TYPE, PROFILE_SKEY, SELF_RKEY, SPACE_TYPE,
 };
 
 /// The only-me space's key.
@@ -191,6 +192,16 @@ pub fn profile_space(owner: &str) -> Result<SpaceRef, UriError> {
     SpaceRef::new(owner, SPACE_TYPE, PROFILE_SKEY)
 }
 
+/// An account's block space: its hidden blocks (native
+/// `app.bsky.graph.block` records) and nothing else. Create it with
+/// [`only_me_policy`] before the first block. The owner hands it to every
+/// app that gates its hidden content, on its delegation, and to community
+/// apps through `tools.umbrae.community.registerBlocks`; see
+/// [`crate::access::hidden_blocks`].
+pub fn blocks_space(owner: &str) -> Result<SpaceRef, UriError> {
+    SpaceRef::new(owner, SPACE_TYPE, BLOCKS_SKEY)
+}
+
 /// Whether the space's members come from a managing app.
 pub fn is_managed(space: &SpaceRef) -> bool {
     space.space_type() == SPACE_TYPE
@@ -300,6 +311,12 @@ pub fn check_policy(space: &SpaceRef, policy: &Policy) -> Result<(), Misconfigur
         return match policy {
             Policy::Managed(p) if p.publish_policy => Ok(()),
             Policy::Managed(_) => Err(Misconfigured::Unpublished),
+            _ => Err(Misconfigured::WrongPolicy),
+        };
+    }
+    if space.skey() == BLOCKS_SKEY {
+        return match policy {
+            Policy::Personal => Ok(()),
             _ => Err(Misconfigured::WrongPolicy),
         };
     }
@@ -537,6 +554,33 @@ mod tests {
             .record(ALICE, "app.bsky.feed.post", SKEY)
             .unwrap();
         assert_eq!(public_uri(&at_other_key), None);
+    }
+
+    #[test]
+    fn the_block_space_is_personal() {
+        let b = blocks_space(ALICE).unwrap();
+        assert_eq!(
+            b.to_string(),
+            format!("at:space/{ALICE}/{SPACE_TYPE}/blocks")
+        );
+        assert!(!is_only_me(&b) && !is_managed(&b));
+        assert_eq!(check_policy(&b, &only_me_policy()), Ok(()));
+        for other in [
+            group_policy(None),
+            list_policy(None),
+            managed_policy("did:web:a.example#x"),
+        ] {
+            assert_eq!(
+                check_policy(&b, &other),
+                Err(Misconfigured::WrongPolicy),
+                "{other:?}"
+            );
+        }
+        let mut open = group_policy(None);
+        if let Policy::Member(m) = &mut open {
+            m.public_read = true;
+        }
+        assert_eq!(check_policy(&b, &open), Err(Misconfigured::WrongPolicy));
     }
 
     #[test]

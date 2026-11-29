@@ -19,8 +19,13 @@
 //!   it.
 
 use crate::labeler::{blob, BlobRef};
-use crate::validate::{datetime, mentions_space_uri, string, Invalid, PublicUri};
-use crate::{LIST, LISTITEM, LIST_SPACE_TYPE, SELF_RKEY, SPACE_TYPE};
+use crate::validate::{
+    datetime, facets, in_reach, is_audience_space, mentions_space_uri, self_labels, string,
+    strong_ref, Invalid, PublicUri, StrongRef, Target,
+};
+use crate::{
+    is_community_skey, FEED, FEED_GENERATOR, LIST, LISTITEM, LIST_SPACE_TYPE, SELF_RKEY, SPACE_TYPE,
+};
 use std::collections::BTreeMap;
 use umbrae_core::drisl::Value;
 use umbrae_core::uri::{is_space_uri, is_valid_did, is_valid_tid, SpaceRecordUri};
@@ -44,6 +49,9 @@ pub enum Purpose {
     Curate,
     /// A moderation list: whoever applies it chooses mute or block.
     Mod,
+    /// A list of actors used only for reference, such as within a starter
+    /// pack. Never applied as moderation, never read as a feed.
+    Reference,
 }
 
 impl Purpose {
@@ -176,19 +184,139 @@ pub(crate) fn list(m: &Map) -> Result<List, Invalid> {
             "curate" => Purpose::Curate,
             "block" => Purpose::Block,
             "mute" => Purpose::Mute,
+            "reference" => Purpose::Reference,
             _ => {
                 return Err(Invalid(
-                    "list purpose must be mod or curate (or legacy block or mute)",
+                    "list purpose must be mod, curate or reference (or legacy block or mute)",
                 ))
             }
         },
         _ => return Err(Invalid("list purpose is required")),
     };
+    // As upstream; checked, not returned (`List` is exhaustive).
+    facets(m.get("descriptionFacets"))?;
+    self_labels(m.get("labels"))?;
     Ok(List {
         purpose,
         name: string(m, "name", 1, 640, 64)?.ok_or(Invalid("name is required"))?,
         description: string(m, "description", 0, 3000, 300)?,
         avatar: blob(m.get("avatar"))?,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
+/// A hidden starter pack: by an audience space's authority, at a TID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Starterpack {
+    pub name: String,
+    pub description: Option<String>,
+    /// The TID key of a `tools.umbrae.list` in the same repo and space. Its
+    /// purpose must be `reference` or `curate`; readers check, since
+    /// validation sees only the key.
+    pub list: String,
+    /// Up to 3: `tools.umbrae.feedGenerator` records in the pack's own
+    /// space, or in a community, generators or `tools.umbrae.feed` records
+    /// in any space of the same community.
+    pub feeds: Vec<StrongRef>,
+    pub created_at: String,
+}
+
+/// A request to be left out of a hidden reference list's presentation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ListOptOut {
+    /// A `tools.umbrae.list`: in this record's own space, or in a
+    /// community, in any space of the same community.
+    pub subject: StrongRef,
+    pub created_at: String,
+}
+
+pub(crate) fn starterpack(m: &Map, uri: &SpaceRecordUri) -> Result<Starterpack, Invalid> {
+    let space = uri.space();
+    if !is_audience_space(space) || uri.author() != space.authority() {
+        return Err(Invalid(
+            "a starter pack is by the authority of a group, followers, community or everyone space",
+        ));
+    }
+    if !is_valid_tid(uri.rkey()) {
+        return Err(Invalid("record key must be a TID"));
+    }
+    let feeds = match m.get("feeds") {
+        None => Vec::new(),
+        Some(Value::Array(a)) if a.len() <= 3 => a
+            .iter()
+            .map(|f| {
+                let r = strong_ref(Some(f))?;
+                let community = is_community_skey(space.skey());
+                match &r.target {
+                    Target::Hidden(u)
+                        if in_reach(space, u.space())
+                            && (u.collection() == FEED_GENERATOR
+                                || (community && u.collection() == FEED)) =>
+                    {
+                        Ok(r)
+                    }
+                    _ => Err(Invalid(
+                        "a starter pack's feeds are generators in its own space, or feeds of its community",
+                    )),
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err(Invalid("feeds must be an array of at most 3")),
+    };
+    let mut rest = m.clone();
+    if let Some(Value::Array(a)) = rest.get_mut("feeds") {
+        for f in a.iter_mut() {
+            if let Value::Map(f) = f {
+                f.remove("uri");
+            }
+        }
+    }
+    no_hidden(&rest)?;
+    facets(m.get("descriptionFacets"))?;
+    let list = match m.get("list") {
+        Some(Value::Text(k)) if is_valid_tid(k) => k.clone(),
+        _ => return Err(Invalid("a starter pack names its list by TID key")),
+    };
+    Ok(Starterpack {
+        name: string(m, "name", 1, 500, 50)?.ok_or(Invalid("a starter pack needs a name"))?,
+        description: string(m, "description", 0, 3000, 300)?,
+        list,
+        feeds,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
+pub(crate) fn list_opt_out(m: &Map, uri: &SpaceRecordUri) -> Result<ListOptOut, Invalid> {
+    let space = uri.space();
+    if !is_audience_space(space) || !is_valid_tid(uri.rkey()) {
+        return Err(Invalid(
+            "an opt-out lives at a TID in a group, followers, community or everyone space",
+        ));
+    }
+    // In a community everyone writes only into their own space.
+    if is_community_skey(space.skey()) && uri.author() != space.authority() {
+        return Err(Invalid(
+            "in a community, an opt-out is in the opter's own space",
+        ));
+    }
+    let subject = strong_ref(m.get("subject"))?;
+    match &subject.target {
+        Target::Hidden(u) if in_reach(space, u.space()) && u.collection() == LIST => {}
+        _ => {
+            return Err(Invalid(
+                "an opt-out names a list in its own space, or in its community",
+            ))
+        }
+    }
+    let mut rest = m.clone();
+    if let Some(Value::Map(s)) = rest.get_mut("subject") {
+        s.remove("uri");
+    }
+    no_hidden(&rest)?;
+    Ok(ListOptOut {
+        subject,
         created_at: datetime(m, "createdAt")?,
     })
 }
@@ -447,6 +575,245 @@ mod tests {
             validate_record(&personal, &a_list("mod")),
             Ok(Some(Record::List(List { avatar: None, .. })))
         ));
+    }
+
+    #[test]
+    fn reference_lists() {
+        match validate_record(&only_me(ALICE, LIST, RKEY), &a_list("reference")) {
+            Ok(Some(Record::List(l))) => {
+                assert_eq!(l.purpose, Purpose::Reference);
+                assert!(!l.purpose.is_mod() && l.purpose.legacy_default().is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(validate_list_record(&shared(ALICE, LIST, "self"), &a_list("reference")).is_ok());
+    }
+
+    fn group_at(author: &str, collection: &str, rkey: &str) -> SpaceRecordUri {
+        SpaceRef::new(ALICE, SPACE_TYPE, SKEY)
+            .unwrap()
+            .record(author, collection, rkey)
+            .unwrap()
+    }
+
+    fn sref_of(uri: &SpaceRecordUri) -> Value {
+        Value::Map(map(&[
+            ("uri", t(&uri.to_string())),
+            (
+                "cid",
+                t(&umbrae_core::cid::Cid::for_drisl(b"x").to_string()),
+            ),
+        ]))
+    }
+
+    fn community_skey_of(key: &str) -> String {
+        crate::community_skey(
+            &crate::CommunityRef::new("did:web:app.example#umbrae_app", key).unwrap(),
+        )
+    }
+
+    #[test]
+    fn starter_packs() {
+        let generator = group_at(ALICE, crate::FEED_GENERATOR, "3mbaaaaaaaaa4");
+        let pack = |feeds: Vec<Value>| {
+            map(&[
+                ("$type", t(crate::STARTERPACK)),
+                ("name", t("Artists")),
+                ("list", t(RKEY)),
+                ("feeds", Value::Array(feeds)),
+                ("createdAt", t(NOW)),
+            ])
+        };
+        let at = group_at(ALICE, crate::STARTERPACK, "3mbaaaaaaaaa5");
+        match validate_record(&at, &pack(vec![sref_of(&generator)])) {
+            Ok(Some(Record::Starterpack(p))) => {
+                assert_eq!(p.list, RKEY);
+                assert_eq!(p.feeds.len(), 1);
+            }
+            other => panic!("{other:?}"),
+        }
+        // By the authority only; never in only-me or a list space.
+        for uri in [
+            group_at(BOB, crate::STARTERPACK, "3mbaaaaaaaaa5"),
+            only_me(ALICE, crate::STARTERPACK, "3mbaaaaaaaaa5"),
+            group_at(ALICE, crate::STARTERPACK, "self"),
+        ] {
+            assert!(validate_record(&uri, &pack(vec![])).is_err(), "{uri}");
+        }
+        assert!(
+            validate_list_record(&shared(ALICE, crate::STARTERPACK, RKEY), &pack(vec![])).is_err()
+        );
+        // Feeds: generators in the pack's space, at most 3; not a feed
+        // outside a community, not another group's generator, not a post.
+        let elsewhere = SpaceRef::new(ALICE, SPACE_TYPE, "3mbbbbbbbbbb3")
+            .unwrap()
+            .record(ALICE, crate::FEED_GENERATOR, RKEY)
+            .unwrap();
+        for bad in [
+            vec![sref_of(&generator); 4],
+            vec![sref_of(&group_at(ALICE, crate::FEED, RKEY))],
+            vec![sref_of(&elsewhere)],
+            vec![sref_of(&group_at(ALICE, POST, RKEY))],
+        ] {
+            assert!(validate_record(&at, &pack(bad)).is_err());
+        }
+        // In a community, a feed of the community in another member's
+        // space, and a generator there, both do.
+        let art = community_skey_of("art");
+        let bobs = |coll: &str| {
+            SpaceRef::new(BOB, SPACE_TYPE, &art)
+                .unwrap()
+                .record(BOB, coll, RKEY)
+                .unwrap()
+        };
+        let c_at = SpaceRef::new(ALICE, SPACE_TYPE, &art)
+            .unwrap()
+            .record(ALICE, crate::STARTERPACK, "3mbaaaaaaaaa5")
+            .unwrap();
+        assert!(validate_record(
+            &c_at,
+            &pack(vec![
+                sref_of(&bobs(crate::FEED)),
+                sref_of(&bobs(crate::FEED_GENERATOR))
+            ])
+        )
+        .is_ok());
+        // The list is a TID key, not a URI; nothing else is hidden.
+        let mut by_uri = pack(vec![]);
+        by_uri.insert("list".into(), t(&group_at(ALICE, LIST, RKEY).to_string()));
+        assert!(validate_record(&at, &by_uri).is_err());
+        let mut leak = pack(vec![]);
+        leak.insert(
+            "description".into(),
+            t(&group_at(ALICE, LIST, RKEY).to_string()),
+        );
+        assert!(validate_record(&at, &leak).is_err());
+        let mut long = pack(vec![]);
+        long.insert("name".into(), t(&"a".repeat(51)));
+        assert!(validate_record(&at, &long).is_err());
+    }
+
+    #[test]
+    fn opt_outs() {
+        let list = group_at(ALICE, LIST, RKEY);
+        let opt = |subject: &SpaceRecordUri| {
+            map(&[
+                ("$type", t(crate::LIST_OPT_OUT)),
+                ("subject", sref_of(subject)),
+                ("createdAt", t(NOW)),
+            ])
+        };
+        // A member opts out in the list's own space, in their own repo.
+        assert!(matches!(
+            validate_record(&group_at(BOB, crate::LIST_OPT_OUT, "3mbaaaaaaaaa6"), &opt(&list)),
+            Ok(Some(Record::ListOptOut(o))) if o.subject.target.hidden() == Some(&list)
+        ));
+        // Not a list in another space; not a post; not in only-me; not at
+        // self.
+        let other = SpaceRef::new(ALICE, SPACE_TYPE, "3mbbbbbbbbbb3")
+            .unwrap()
+            .record(ALICE, LIST, RKEY)
+            .unwrap();
+        let here = group_at(BOB, crate::LIST_OPT_OUT, "3mbaaaaaaaaa6");
+        assert!(validate_record(&here, &opt(&other)).is_err());
+        assert!(validate_record(&here, &opt(&group_at(ALICE, POST, RKEY))).is_err());
+        assert!(validate_record(&only_me(ALICE, crate::LIST_OPT_OUT, RKEY), &opt(&list)).is_err());
+        assert!(validate_record(&group_at(BOB, crate::LIST_OPT_OUT, "self"), &opt(&list)).is_err());
+        // In a community: in the opter's own space, naming a list in any
+        // member's space for it.
+        let art = community_skey_of("art");
+        let alices_list = SpaceRef::new(ALICE, SPACE_TYPE, &art)
+            .unwrap()
+            .record(ALICE, LIST, RKEY)
+            .unwrap();
+        let in_bobs = SpaceRef::new(BOB, SPACE_TYPE, &art)
+            .unwrap()
+            .record(BOB, crate::LIST_OPT_OUT, "3mbaaaaaaaaa6")
+            .unwrap();
+        assert!(validate_record(&in_bobs, &opt(&alices_list)).is_ok());
+        let bob_in_alices = SpaceRef::new(ALICE, SPACE_TYPE, &art)
+            .unwrap()
+            .record(BOB, crate::LIST_OPT_OUT, "3mbaaaaaaaaa6")
+            .unwrap();
+        assert!(validate_record(&bob_in_alices, &opt(&alices_list)).is_err());
+        // Nothing else names a hidden record.
+        let mut leak = opt(&list);
+        leak.insert("note".into(), t(&other.to_string()));
+        assert!(validate_record(&here, &leak).is_err());
+    }
+
+    #[test]
+    fn description_facets_and_self_labels() {
+        let labels = |vals: &[&str]| {
+            Value::Map(map(&[
+                ("$type", t("com.atproto.label.defs#selfLabels")),
+                (
+                    "values",
+                    Value::Array(
+                        vals.iter()
+                            .map(|v| Value::Map(map(&[("val", t(v))])))
+                            .collect(),
+                    ),
+                ),
+            ]))
+        };
+        let facet = Value::Map(map(&[
+            (
+                "index",
+                Value::Map(map(&[
+                    ("byteStart", Value::Integer(0)),
+                    ("byteEnd", Value::Integer(4)),
+                ])),
+            ),
+            (
+                "features",
+                Value::Array(vec![Value::Map(map(&[
+                    ("$type", t("app.bsky.richtext.facet#tag")),
+                    ("tag", t("spam")),
+                ]))]),
+            ),
+        ]));
+        let with = |extra: &[(&str, Value)]| {
+            let mut l = a_list("mod");
+            l.insert("description".into(), t("#spam accounts"));
+            l.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            l
+        };
+        let good = with(&[
+            ("descriptionFacets", Value::Array(vec![facet.clone()])),
+            ("labels", labels(&["spam"])),
+        ]);
+        assert!(matches!(
+            validate_record(&only_me(ALICE, LIST, RKEY), &good),
+            Ok(Some(Record::List(_)))
+        ));
+        assert!(matches!(
+            validate_list_record(&shared(ALICE, LIST, "self"), &good),
+            Ok(Some(ListRecord::List(_)))
+        ));
+        for bad in [
+            with(&[("descriptionFacets", facet.clone())]),
+            with(&[("descriptionFacets", Value::Array(vec![t("x")]))]),
+            with(&[("labels", labels(&["x"; 11]))]),
+            with(&[("labels", t("spam"))]),
+            // A facet linking a hidden record is a hidden URI in the list.
+            with(&[(
+                "descriptionFacets",
+                Value::Array(vec![Value::Map(map(&[(
+                    "features",
+                    Value::Array(vec![Value::Map(map(&[
+                        ("$type", t("app.bsky.richtext.facet#link")),
+                        ("uri", t(&shared(ALICE, LIST, "self").to_string())),
+                    ]))]),
+                )]))]),
+            )]),
+        ] {
+            assert!(
+                validate_record(&only_me(ALICE, LIST, RKEY), &bad).is_err(),
+                "{bad:?}"
+            );
+            assert!(validate_list_record(&shared(ALICE, LIST, "self"), &bad).is_err());
+        }
     }
 
     #[test]

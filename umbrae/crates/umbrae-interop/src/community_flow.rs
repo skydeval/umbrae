@@ -22,28 +22,29 @@ use base64::Engine as _;
 use p256::ecdsa::SigningKey;
 use rand_core::OsRng;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use umbrae::access::{can_view_record, can_view_repost, is_writer};
+use umbrae::access::{can_view_record, can_view_repost, hidden_blocks, is_writer};
 use umbrae::community::{
-    can_view_feed_post, can_view_list_subscription, referenced_post, ReferencedPost, Role,
+    can_view_feed_post, can_view_list_subscription, generator_service_ok, referenced_post,
+    ReferencedPost, Role,
 };
 use umbrae::list::{list_action, ListAction};
 use umbrae::placement::{like_space, quote_space, reply_space, repost_space};
 use umbrae::profile::{can_view_profile, AudienceSource};
 use umbrae::space::{
-    check_community_policy, check_policy, community_space, managed_policy, only_me_policy,
-    only_me_space, profile_space,
+    blocks_space, check_community_policy, check_policy, community_space, managed_policy,
+    only_me_policy, only_me_space, profile_space,
 };
 use umbrae::{SpaceState, Tri, ViewContext, SPACE_TYPE};
 use umbrae_core::didkey;
 use umbrae_core::policy::{MemberAccess, Policy};
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
-    community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, FEED, LIKE, LIST,
-    LISTITEM, LIST_SUBSCRIPTION, POST, PROFILE, REPOST, SELF_RKEY,
+    community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, BSKY_BLOCK, FEED,
+    FEED_GENERATOR, LIKE, LIST, LISTITEM, LIST_SUBSCRIPTION, POST, PROFILE, REPOST, SELF_RKEY,
 };
 
 /// The community's app, registered in the mock PLC.
@@ -393,6 +394,70 @@ fn register_profile(
         }
         _ => Err("ProfileNotFound (no profile)".into()),
     }
+}
+
+/// The block lists the app holds, by owner.
+type BlockLists = BTreeMap<String, BTreeSet<String>>;
+
+/// The app's context: everyone active, with each held block list folded
+/// into `blocked`, both ways.
+struct Folded<'a>(&'a BlockLists);
+impl ViewContext for Folded<'_> {
+    fn is_active(&self, _: &str) -> Tri {
+        Tri::Yes
+    }
+    fn blocked(&self, a: &str, b: &str) -> Tri {
+        let hit = |x: &str, y: &str| self.0.get(x).is_some_and(|s| s.contains(y));
+        if hit(a, b) || hit(b, a) {
+            Tri::Yes
+        } else {
+            Tri::No
+        }
+    }
+}
+
+/// `registerBlocks {key, delegationToken}`: the owner's client fetches a
+/// delegation for its block space, and the app syncs it with that and its
+/// attestation. The number of blocks held, or the error name the app
+/// answers; on `BlocksNotFound` the app drops any list it held.
+fn register_blocks(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    client: &Client,
+    lists: &mut BlockLists,
+    owner: &Account,
+    key: &str,
+) -> Result<usize, String> {
+    if key != KEY {
+        return Err("CommunityNotFound".into());
+    }
+    if role(&owner.did).is_none() {
+        return Err("NotAllowed".into());
+    }
+    let space = blocks_space(&owner.did).map_err(|e| e.to_string())?;
+    let s = match sync(pds, dir, &space, owner, Some(&client.attest(&owner.did))) {
+        Ok(s) => s,
+        Err(e) => {
+            lists.remove(&owner.did);
+            return Err(format!("BlocksNotFound ({e})"));
+        }
+    };
+    let recs: Vec<(SpaceRecordUri, _)> = s
+        .repos
+        .iter()
+        .flat_map(|(did, rs)| {
+            rs.iter().filter_map(|r| {
+                space
+                    .record(did, &r.collection, &r.rkey)
+                    .ok()
+                    .map(|u| (u, r.value.clone()))
+            })
+        })
+        .collect();
+    let set = hidden_blocks(&space, recs.iter().map(|(u, v)| (u, v)));
+    let n = set.len();
+    lists.insert(owner.did.clone(), set);
+    Ok(n)
 }
 
 /// The app drops a profile when its owner belongs to none of its
@@ -1243,6 +1308,99 @@ pub(crate) fn run(
                 Ok(format!("dropped; NotAllowed while out; then {name:?}"))
             }
             other => Err(format!("dropped {dropped} out {out_none} {other:?}")),
+        },
+    );
+
+    // Bob, a writer, makes two feed generators in his space: one naming the
+    // community's app, one naming another service. The app syncs them with
+    // its own attestation; both validate, and only the first may answer.
+    let n = ncalls();
+    let (g_ok, g_other) = ("3mbaaaaaaac2m", "3mbaaaaaaac2n");
+    for (k, service) in [(g_ok, app()), (g_other, other_app())] {
+        created(
+            write(
+                pds,
+                &b_space,
+                &bob,
+                FEED_GENERATOR,
+                k,
+                json!({ "$type": FEED_GENERATOR, "service": service, "displayName": "Bob's picks", "createdAt": CREATED }),
+            ),
+            "bob's generator",
+        )?;
+    }
+    let asked = calls_since(n).len();
+    let g_sync = app_sync(pds, dir, &b_space, &app_client, false)?;
+    let g_state = app_state(&b_space, &g_sync);
+    let gen_at = |k: &str| {
+        b_space
+            .record(&bob.did, FEED_GENERATOR, k)
+            .ok()
+            .and_then(|u| record(&b_space, &g_sync, &u))
+    };
+    let verdict = |k: &str| match gen_at(k) {
+        Some(Record::FeedGenerator(g)) => Some(generator_service_ok(&g, &g_state)),
+        _ => None,
+    };
+    report.check(
+        "community: two feed generators in Bob's space, written without asking the app; the app syncs both with its attestation and both validate; generator_service_ok takes the one naming the community's app and refuses the one naming another service",
+        match (verdict(g_ok), verdict(g_other)) {
+            (Some(true), Some(false)) if asked == 0 => Ok("app: yes; other: no".into()),
+            other => Err(format!("{other:?}; checkAccess asked {asked}")),
+        },
+    );
+
+    // Bob blocks Dan in hidden mode and hands the app his block list with
+    // registerBlocks; Carol, outside, can't. The app folds the list into
+    // its blocks, so Dan stops seeing Bob's reply; once Bob deletes his
+    // block space, registerBlocks answers BlocksNotFound, the app drops
+    // the list, and Dan sees it again.
+    let bl_space = blocks_space(&bob.did).map_err(|e| e.to_string())?;
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": bl_space.skey(),
+            "policy": { "$type": "com.atproto.personalspace.policy" } }),
+        &bob.auth(),
+    )?
+    .ok("createSpace bob's blocks")?;
+    pds.post(
+        "com.atproto.space.putRecord",
+        &json!({ "space": bl_space.to_string(), "repo": bob.did, "collection": BSKY_BLOCK,
+            "rkey": "3mbaaaaaaac2k", "record": { "$type": BSKY_BLOCK, "subject": dan.did, "createdAt": CREATED } }),
+        &bob.auth(),
+    )?
+    .ok("putRecord bob's block")?;
+    let mut lists: BlockLists = BTreeMap::new();
+    let n = ncalls();
+    let bob_reg = register_blocks(pds, dir, &app_client, &mut lists, &bob, KEY);
+    let c = calls_since(n);
+    let carol_reg = register_blocks(pds, dir, &app_client, &mut lists, &carol, KEY);
+    let b_now = app_state(&b_space, &app_sync(pds, dir, &b_space, &app_client, false)?);
+    let dan_sees = |lists: &BlockLists| can_view_record(d, &lr_uri, &b_now, &Folded(lists));
+    let blocked_out = !dan_sees(&lists);
+    let eve_sees = can_view_record(Some(&eve.did), &lr_uri, &b_now, &Folded(&lists));
+    pds.post(
+        "com.atproto.space.deleteSpace",
+        &json!({ "space": bl_space.to_string() }),
+        &bob.auth(),
+    )?
+    .ok("deleteSpace bob's blocks")?;
+    let gone = register_blocks(pds, dir, &app_client, &mut lists, &bob, KEY);
+    report.check(
+        "community: registerBlocks: the app syncs Bob's block space with his token and its attestation, asking checkAccess nothing; Dan, hidden-blocked, no longer sees Bob's reply while Eve does; Carol, not a member, gets NotAllowed; after Bob deletes the space the app answers BlocksNotFound, drops the list, and Dan sees it again",
+        match (&bob_reg, &carol_reg, &gone) {
+            (Ok(1), Err(c_err), Err(g_err))
+                if c_err == "NotAllowed"
+                    && g_err.starts_with("BlocksNotFound")
+                    && c.is_empty()
+                    && blocked_out
+                    && eve_sees
+                    && !lists.contains_key(&bob.did)
+                    && dan_sees(&lists) =>
+            {
+                Ok("1 block held, then dropped".into())
+            }
+            other => Err(format!("{other:?}; calls {c:?}; blocked out {blocked_out}; eve {eve_sees}; lists {lists:?}")),
         },
     );
 

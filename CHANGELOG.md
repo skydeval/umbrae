@@ -6,6 +6,90 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.6] - 2026-11-28
+
+0.10.2 to 0.10.5 were built and tested as separate steps and are released together in 0.10.6. They have no tags of their own.
+
+Starter packs, reference lists and opt-outs, and `via` on hidden follows. With this release every upstream record type in scope has an Umbrae equivalent or a reason it has none: the parity map has no gaps left.
+
+### Added
+- `tools.umbrae.list`'s `purpose` gains `reference` (`Purpose::Reference`): a list of actors used only for reference, as in a starter pack, never applied as moderation or read as a feed. It extends the lexicon's enum, so 0.10.5 readers refuse such a list, which fails closed.
+- `tools.umbrae.starterpack` (`STARTERPACK`, `Starterpack`, `Record::Starterpack`): by the authority of a group, followers, own community or everyone space, at a TID; `name` up to 50 graphemes, `description`, `descriptionFacets`, `list` (the TID key of a list in the same repo and space) and up to 3 `feeds`, each a generator in the pack's own space, or in a community a generator or `tools.umbrae.feed` of the same community.
+- `tools.umbrae.listOptOut` (`LIST_OPT_OUT`, `ListOptOut`, `Record::ListOptOut`): naming a list in its own space, or in a community in any space of it, and in a community only in the opter's own space.
+- `umbrae::list::starterpack_accounts`: the accounts a pack shows a viewer who may see its list, for a reference or curate list it names in its own repo and space, without the reference list's opters who are on the list and may see it.
+- `tools.umbrae.follow#via`: the starter pack a hidden follow came from, a `tools.umbrae.starterpack` by its `at:space` URI or a public `app.bsky.graph.starterpack`. Checked, not returned (`Follow` is exhaustive). A public follow from a hidden pack carries none, and the leak check refuses one that does.
+- Interop coverage on both PDSes: a pack, its reference list and items, a generator and a member's opt-out written to a group and synced back valid for another member, the pack showing that member and leaving out the opter; a hidden follow with `via` naming the pack synced back valid from only-me; a public follow carrying that `via` refused by the leak check.
+
+### Changed
+- `tools.umbrae.space` declares `tools.umbrae.starterpack` and `tools.umbrae.listOptOut`. Lexicons are republished with this release, before clients ask for the new scopes.
+- `parity.json`: `app.bsky.graph.starterpack` and `app.bsky.graph.referencelistoptout` are covered, and the list's `#referencelist` and the follow's `via` no longer listed as gaps. 21 covered, 4 not applicable.
+- Docs: lists.md has the reference purpose, starter packs and opt-outs; accounts.md `via` on hidden follows; communities.md starter packs in community spaces; clients-and-apps.md the scopes.
+
+## [0.10.5] - 2026-11-28
+
+Hidden verifications and hidden feed generators, written by an audience space's authority for its audience.
+
+### Added
+- Hidden verification: native `app.bsky.graph.verification` (`BSKY_VERIFICATION`) in a group, followers, own community or everyone space, by its authority, at a TID, returned as `Record::Verification` (`Verification`). The subject is a DID other than the authority's, with a handle and display name, as upstream. Anyone else's in the space is refused. A reader treats it as a verification only from a verifier it trusts and while the subject's public handle and display name match; otherwise as a plain vouch to the audience.
+- Hidden feed generators: `tools.umbrae.feedGenerator` (`FEED_GENERATOR`, `FeedGenerator`, `Record::FeedGenerator`) in the same spaces, by the authority, naming a `did#serviceId` `service`, with upstream's display name, description, facets, avatar (png, jpeg or webp), content mode and self-labels. `acceptsInteractions` is left out.
+- `tools.umbrae.feed.getFeedSkeleton {feed, cursor?, limit?}` (`FEED_GET_SKELETON`), served by the generator's service through `atproto-proxy`: only for a viewer who may see the generator (`UnknownFeed` otherwise), listing only posts the viewer may see, honoring each author's public content-visibility declaration. Its NSID authority is `feed.umbrae.tools`.
+- `umbrae::community::generator_service_ok(generator, state)`: the community's app in a community space, the published policy's `managingApp` in an everyone space, any service ref in a group or followers space; nothing else.
+- Interop coverage on both PDSes: a native verification in a group passing the PDS's validation and syncing back valid for a member, visible to the member and not to an outsider, a bad handle refused by the PDS, and a member's own verification in the group refused by Umbrae; two generators in a writer's community space written without asking the app, synced by the stand-in community app with its attestation, the one naming the app accepted by `generator_service_ok` and the one naming another service refused.
+
+### Changed
+- `tools.umbrae.space` declares `app.bsky.graph.verification` and `tools.umbrae.feedGenerator`. Lexicons are republished with this release, before clients ask for the new scopes.
+- `parity.json`: `app.bsky.graph.verification` and `app.bsky.feed.generator` are covered.
+- Docs: hidden-posts.md has verifications and generators; communities.md says `tools.umbrae.feed` is author-driven while a generator's ranking is its service's; clients-and-apps.md has the scopes and the `feed.umbrae.tools` authority.
+
+## [0.10.4] - 2026-11-28
+
+Hidden blocks and the hidden status. A hidden block locks the blocked account out of the owner's hidden posts and groups, its private account, and its profile and status, without broadcasting the block.
+
+### Added
+- The block space: `tools.umbrae.space` at key `blocks` (`BLOCKS_SKEY`, `blocks_space`), with the personalspace policy, which `check_policy` accepts there and nothing else. It holds native `app.bsky.graph.block` records (`BSKY_BLOCK`) at TIDs, by the owner, with a subject other than the owner, returned as `Record::Block` (`Block`). Any other Umbrae record there is refused.
+- `umbrae::access::hidden_blocks(space, records)`: the owner's valid blocks' subjects. Apps that gate the owner's hidden content fold them into `ViewContext::blocked`, so every rule that denies on a block denies, `can_view_private` and the private app's `checkAccess` `write` included. No trait gains a method. The access docs say how to keep a hidden block from ever showing as a block notice.
+- `tools.umbrae.community.registerBlocks {key, delegationToken}` (`COMMUNITY_REGISTER_BLOCKS`): a member hands a community app its block list; the app syncs it with its attestation, answers `NotAllowed` to non-members, and on `BlocksNotFound` drops the list it held.
+- The hidden status: native `app.bsky.actor.status` (`BSKY_STATUS`) at `self` in the profile space, by the owner, returned as `Record::Status` (`Status`). Its embed is `app.bsky.embed.external` only, with an https link, and its thumb an image; the PDS takes any embed, so that rule is Umbrae's. `STATUS_LIVE` is the one value this version shows.
+- `umbrae::profile::can_view_status`, exactly where `can_view_profile` passes, while the status is current (`createdAt` plus `durationMinutes`, or the reader's own limit), and `can_view_status_blob` for its thumb. `can_view_profile_blob` is unchanged.
+- `tools.umbrae.actor.getProfile` may return `status`; `getProfileBlob` serves a current status's thumb.
+- Interop coverage on both PDSes: the block space created with the personalspace policy; the PDS's native block validation, and Umbrae's refusal on sync of what `validate: false` and an owner-subject block let through; an app's sync of the block space on the owner's delegation with `hidden_blocks` giving the blocked account, and the blocked account's own delegation refused; a status whose images embed the PDS takes and Umbrae refuses, a TID key the PDS refuses, and the external status shown to an admitted viewer during its hour and not after; only-me read by an app on the owner's delegation; a blocked group member removed by the owner's client and then refused a credential; the stand-in private app answering no `write` for a hidden-blocked approved account, which stays out of the writer set, with `getAccess` answering `requested`; the stand-in community app taking `registerBlocks` with no `checkAccess`, hiding the owner's reply from the blocked reader, refusing a non-member, and dropping the list on `BlocksNotFound` after the block space is deleted.
+
+### Changed
+- `tools.umbrae.space` declares `app.bsky.graph.block` and `app.bsky.actor.status`, and its description gives the `blocks` key and the status beside the profile. Lexicons are republished with this release, before clients ask for the new scopes.
+- `parity.json`: `app.bsky.graph.block` and `app.bsky.actor.status` are covered.
+- Docs: accounts.md has the hidden status and hidden blocks; communities.md has the status in the profile space, `registerBlocks`, and the corrected reason a profile never lives in only-me (only-me is delegated only to the owner's own serving app); lists.md the same correction; private-accounts.md how hidden blocks deny and follow requests from hidden-blocked accounts; clients-and-apps.md the block-space and status scopes.
+
+## [0.10.3] - 2026-11-28
+
+The remaining upstream fields on existing records: self-labels and tags on hidden posts, facets and self-labels on lists, a pinned post and self-labels on the hidden profile, and subscriptions to public mod lists.
+
+### Added
+- `tools.umbrae.post` lists `labels` (`com.atproto.label.defs#selfLabels`, at most 10 values of at most 128 bytes) and `tags` (at most 8, of at most 64 graphemes), as upstream. `Post::labels` and `Post::tags` return them. Neither may name a hidden record. Posts already carrying them passed as unknown fields; malformed ones are now refused.
+- `tools.umbrae.list` lists `descriptionFacets` and `labels`, as upstream. They're checked, not returned, since `List` is exhaustive.
+- `tools.umbrae.profile#pinnedPost`, a strong ref to a public `app.bsky.feed.post`, to the owner's `tools.umbrae.post` in one of its own spaces, or to the owner's `app.bsky.feed.post` in its private space (either form); anything else refuses the profile. `Profile::pinned_post` returns it. `umbrae::profile::can_view_pinned_post` and `PinnedState` show it only to a viewer who may see that post.
+- `tools.umbrae.profile#labels` (`Profile::labels`).
+- `tools.umbrae.listSubscription` may name a public `app.bsky.graph.list`. `umbrae::list::public_list_action` resolves it from the purpose the client reads off the public list: `#modlist` applies the strongest `action`, any other purpose nothing. `can_view_list_subscription` shows such a subscription to its owner. 0.10.2 readers drop it, which fails closed.
+- Interop coverage on both PDSes: a hidden post's labels and tags synced back and validated by a member, and a member's post with nine tags, which the PDS took, refused; the profile's `pinnedPost` and labels synced back, the pinned group post shown to a group member and not to a viewer who sees the profile as everyone; a list with facets and labels, and a block subscription to a public mod list written to the public repo, synced from only-me, with the purpose read off the public record resolving to block.
+
+### Changed
+- Lexicons are republished with this release.
+- `parity.json`: the profile, post, list and listblock entries no longer list these fields as gaps.
+- Docs: hidden-posts.md has self-labels and tags; accounts.md the pinned post, labels and why links stay inline; lists.md public mod-list subscriptions, and that list blocks apply only in the subscriber's client.
+
+## [0.10.2] - 2026-11-28
+
+Lexicon parity: every upstream atproto record type now has an entry saying how Umbrae covers it, and CI fails when upstream changes one or adds one.
+
+### Added
+- `umbrae-lexicons/parity.json`, the parity map: each of the 25 record types of bluesky-social/atproto and bluesky-social/bsky, and of the spaces alpha, is `covered` (its Umbrae equivalents, `tools.umbrae.*` or native, by space type), a `gap` with its plan, or `n/a` with a reason, with the upstream fields Umbrae leaves out or diverges on. Today: 15 covered, 6 gaps (status, feed generator, block, reference-list opt-out, starter pack, verification), 4 not applicable (content-visibility and notification declarations, the chat declaration, lexicon schemas). Third-party record types the reference PDS bundles are listed as out of scope.
+- `umbrae-lexicons/upstream/`, a snapshot of every upstream record type with each definition it reaches by `ref` or `union`, and the spaces records as the reference image's generated `.defs.js` files with their imports. `SOURCES.json` names the commits and image they came from.
+- `tests/parity.rs`, run by `scripts/ci.sh`: it fails on an unmapped or stale record type, a record whose reference closure changed since it was reviewed (a canonical hash, so line endings, indentation and key order never trip it), an incomplete snapshot, a malformed entry, an equivalent that isn't a real Umbrae record or isn't declared by its space type, and a space type declaring a native record the map doesn't list there, or both it and its `tools.umbrae.*` twin. Fixture snapshots show each failure fires, and that a change to a shared definition trips every record reaching it and no other.
+- `scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]` and the `refresh_upstream` example: sparse clones of both repositories and a `docker cp` of the reference image's lexicons, rewritten into the snapshot, with the record types added, removed and changed printed.
+
+### Changed
+- `tools.umbrae.private` declares `com.atproto.label.record` among its collections, as private spaces already honor in-space labels. Declared collections only fill in a bare `space:tools.umbrae.private` scope, and Umbrae's scopes name theirs, so no grant changes. Lexicons are republished with this release.
+- Docs: clients-and-apps.md has a Lexicon parity section (the map, the snapshot, the check, the refresh, and when an equivalent is native); private-accounts.md lists the label collection.
+
 ## [0.10.1] - 2026-11-28
 
 Hidden posts and interactions accept two upstream additions that were being dropped: gallery embeds, and `via` on likes and reposts.
@@ -319,7 +403,12 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.6...HEAD
+[0.10.6]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
+[0.10.5]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
+[0.10.4]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
+[0.10.3]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
+[0.10.2]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
 [0.10.1]: https://github.com/skydeval/umbrae/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/skydeval/umbrae/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/skydeval/umbrae/compare/v0.9.0...v0.9.1

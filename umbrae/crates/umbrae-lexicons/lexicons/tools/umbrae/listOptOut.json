@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.listOptOut",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A request to be left out of the presentation of a hidden reference list (a tools.umbrae.list with purpose reference), as app.bsky.graph.referencelistoptout for public lists. In a group, followers or everyone space, it goes in the list's own space, in the opter's own repo; in a community, in the opter's own space for the same community. It counts only from an account that is on the list and may see it. Never in a list space.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "subject",
+          "createdAt"
+        ],
+        "properties": {
+          "subject": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "The tools.umbrae.list: in this record's own space, or in a community, in any space of the same community."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

@@ -14,14 +14,81 @@ A **private account** moves its posts, reposts and likes into a private space th
 
 ## Hidden profile
 
-`tools.umbrae.profile` is one record at `self` in the owner's profile space, listing the audiences that see it (see [One profile, many audiences](communities.md#one-profile-many-audiences)). Approved followers see it when `followers` is listed. Fields: `{displayName?, description?, pronouns?, pronounSets?, pronounDisplayMode?, website?, links?, avatar?, avatarAlt?, banner?, bannerAlt?, audiences, createdAt, updatedAt?}`, with `app.bsky.actor.profile`'s limits. `website` and every link `url` are https URLs. There are at most 10 links, each with an optional 30-grapheme `title` and an `icon` image. The pronoun sets follow `app.nearhorizon.actor.pronouns`.
+`tools.umbrae.profile` is one record at `self` in the owner's profile space, listing the audiences that see it (see [One profile, many audiences](communities.md#one-profile-many-audiences)). Approved followers see it when `followers` is listed. Fields: `{displayName?, description?, pronouns?, pronounSets?, pronounDisplayMode?, website?, links?, avatar?, avatarAlt?, banner?, bannerAlt?, pinnedPost?, labels?, audiences, createdAt, updatedAt?}`, with `app.bsky.actor.profile`'s limits. `website` and every link `url` are https URLs. There are at most 10 links, each with an optional 30-grapheme `title` and an `icon` image. The pronoun sets follow `app.nearhorizon.actor.pronouns`.
+
+- **Links stay inline.** Upstream links are strongRefs to `app.bsky.actor.link` records, with a 40-grapheme title and a 100 KB icon. One record keeps the audiences atomic for the single profile, so Umbrae keeps them inline with the limits above. Loosening the title would make older readers drop the whole profile.
+- **`labels`:** self-labels, as on the public profile.
+- **`pinnedPost`:** a strong ref to one of:
+  - a public `app.bsky.feed.post`;
+  - a `tools.umbrae.post` by the owner in one of its own `tools.umbrae.space` spaces;
+  - the owner's `app.bsky.feed.post` in its private space, by its `at:space` URI or its public alias.
+
+  Anything else refuses the profile. A reader shows the pin only to a viewer who may see that post (`can_view_pinned_post`, with the post's space state, or whether the viewer passes the owner's private rules), and nothing in its place otherwise. A pin naming a group post shows that group's key to every app that reads the profile, as the audience list does; the owner's client says so before pinning one.
+- **`joinedViaStarterPack`** isn't carried: it's a public growth attribution with no reader inside an audience.
 
 The avatar, banner and link icons are blobs referenced only from the profile space:
 - the owner fetches them with space `getBlob` and its own session; the serving app, with its credential for the profile space. Both check the CID;
 - everyone else gets them through `tools.umbrae.actor.getProfileBlob` from their serving app, which serves a blob only to someone who may see the profile and only if the profile refers to it;
 - the public `sync.getBlob` doesn't serve them.
 
-### Moving to another PDS
+### Hidden status
+
+A native `app.bsky.actor.status` at `self` in the owner's profile space, beside the profile. The PDS refuses any other key.
+- **Validation:** the owner's own; `status` and `createdAt` required; `durationMinutes`, when present, a positive integer. The `embed`, when present, is `app.bsky.embed.external` only, with an `https` link. The PDS takes any embed there, since the union is open, so that rule is Umbrae's. Its `thumb` is an image (png, jpeg or webp, at most 1 MB). Nothing in it names a hidden record.
+- **Who sees it:** exactly who sees the profile (`can_view_status`), so blocks, hidden blocks included, cut it either way. With no profile it shows to nobody. After `createdAt + durationMinutes` it isn't shown; without `durationMinutes` the reader applies its own limit. A status value the reader doesn't know shows nothing.
+- **Reading:** `tools.umbrae.actor.getProfile` returns it in `status`. `getProfileBlob` serves its thumb only while it shows to that viewer (`can_view_status_blob`).
+- **Writes** follow the profile's "after every write" steps: a fresh delegation to each serving app, then `registerProfile` at each community app.
+
+## Hidden blocks
+
+A hidden block locks the blocked account out of the owner's hidden content: its hidden posts and groups, its private account, and its profile and status. It's never broadcast.
+
+### The block space
+
+`tools.umbrae.space` at key **`blocks`** (`blocks_space(owner)`), with the personalspace policy (`only_me_policy()`). The owner's client creates it before its first block. `check_policy` accepts `blocks` with that policy only. It holds native `app.bsky.graph.block` records and nothing else of Umbrae's:
+- **The record:** at a TID, by the owner, `{subject, createdAt}`, with `subject` a DID other than the owner's. The PDS validates the native schema on write.
+- **Why its own space:** every app that serves the owner's hidden content must read the list, and a credential reads a whole space. Only-me would hand those apps every bookmark, hidden follow, list and exemption; the profile space reaches only the apps of its audiences. The block space holds the list and nothing else.
+
+### Who gets it
+
+The list goes to every app that gates access to the owner's hidden content, often one app:
+- **each serving app** the owner hands its profile space to;
+- **the private space's app;**
+- **the managing app of the owner's everyone space.**
+
+After every write to the block space (create or delete), the owner's client hands each of them a fresh delegation for it. A serving app holding the owner's OAuth session may fetch delegations itself instead. **Community apps** get it with `tools.umbrae.community.registerBlocks` (see [Communities](communities.md#hidden-blocks-at-a-community-app)).
+
+### What enforcement does
+
+An app holding the list reads it with `hidden_blocks(space, records)` and folds it into `ViewContext::blocked`: the owner and each subject are blocked either way. Every rule that already denies on a block then denies: records, spaces, reposts, feeds, bookmarks and list subscriptions; `can_view_profile`, and with it the status and the pin; and `can_view_private`. An everyone space's managing app answers `checkAccess` with nothing for the blocked account in the owner's everyone space.
+
+### Without broadcasting
+
+- **No block notice:** where a hidden block is the only block between a viewer and a record's author or authority, the app answers as if the record isn't there: the unavailable placeholder, `ProfileNotFound` or `notFound`. Public blocks keep their usual handling.
+- **Follow requests:** a private account's app accepts `requestFollow` from a hidden-blocked account, as from anyone, never lists it to the owner, and answers `getAccess` with `requested`.
+- **Nothing public** is written to the owner's repo.
+
+### Spaces whose members read directly
+
+Group and followers members, and list-space subscribers, read with their own credentials, not through an app. So the owner's client also removes the blocked account from every group it's authority of, the followers space and every list space it owns.
+- The other members see a removal, as for any. The blocked account sees that it lost access. Nobody is told why.
+- The blocked account's records in those spaces drop out of every view, as it's no longer a writer. A credential it already holds lasts until it expires, at most an hour.
+- Unblocking restores no membership: the client offers to re-add the account, and warns before adding a blocked account to a group, followers space or list space.
+
+### Limits of a hidden block
+
+- **Spaces the owner doesn't control:** the owner's records in a space someone else controls, a reply in another's group or an interaction in another's private space, stay readable by whoever that space admits. Apps holding the list hide them, but direct reads go around the apps. The client offers to delete them, or to leave.
+- **Only hidden content:** the owner's public posts and public profile stay as public to the blocked account as to anyone.
+- **Labeler spaces are unchanged.** If the owner runs a private labeler, its readers are members who read directly; the owner removes one by hand if it wants to.
+- **Moderation is untouched:** moderators keep their paths, and a labeler acting as a label writer keeps its write access.
+- **Third parties:** an app may also hide the blocked account's replies, likes, reposts and quotes of the owner's records from other viewers. It's optional.
+- **In the owner's own views,** its client applies the list everywhere, public and hidden.
+- **What it reveals:** the whole list to each app it's handed to, community apps included (the client says so the first time it hands it to one); the block space to the owner's PDS; a removal to group, followers and list-space members. The blocked account can still infer the block by comparing with a second account, as with any block.
+- **Timing:** an app applies a block from its next sync of the block space, at once after the client's delegation or `registerBlocks`.
+
+A mod-list subscription with `action: block` is a different thing: it lives in only-me and applies only in the subscriber's client (see [Applying them](lists.md#applying-them)).
+
+## Moving to another PDS
 
 Space URIs name DIDs, never hosts, so no record is rewritten when an account moves. What's lost is host-side state: notification registrations, credential revocations and deleted-space tombstones.
 
@@ -31,9 +98,13 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 - `allowedApps` moves with the policy, and the member list stays empty.
 - **Blobs:** they're copied after the repos are imported, so the imported records already reference them.
 
+### The block space after a move
+
+The block space moves like any personalspace. After migrating, the client hands each app a fresh delegation for it and calls `registerBlocks` at each community app.
+
 ## Hidden follows
 
-`tools.umbrae.follow {subject: did, createdAt}` lives in the follower's own only-me space, with a TID key. It feeds a hidden Following timeline. It's separate from approval into a private account: membership is the access, and the follow is the follower's own list.
+`tools.umbrae.follow {subject: did, via?, createdAt}` lives in the follower's own only-me space, with a TID key. `via`, as upstream, names the starter pack the follow came from: a `tools.umbrae.starterpack` the follower may see, by its `at:space` URI, or a public `app.bsky.graph.starterpack`. It's checked, not returned. It feeds a hidden Following timeline. It's separate from approval into a private account: membership is the access, and the follow is the follower's own list.
 
 ## Gates
 

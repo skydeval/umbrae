@@ -20,10 +20,12 @@
 
 use crate::access::{can_view_record, in_same_community, SpaceState, Tri, ViewContext};
 use crate::space::{is_community_space, is_only_me};
+use umbrae_core::policy::Policy;
 use umbrae_core::uri::{is_valid_tid, SpaceRecordUri};
 pub use umbrae_lexicons::CommunityRef;
 use umbrae_lexicons::{
-    Feed, ListSubscription, Post, Profile, Target, EVERYONE_SKEY, FEED, FOLLOWERS_SKEY, POST,
+    Feed, FeedGenerator, ListSubscription, Post, Profile, Target, EVERYONE_SKEY, FEED,
+    FOLLOWERS_SKEY, POST, SPACE_TYPE,
 };
 
 /// A member's role in a community, as its app keeps it.
@@ -61,6 +63,40 @@ pub fn can_view_feed_post(
         && feed.authors.iter().any(|a| a == post_uri.author())
         && can_view_record(viewer, feed_uri, feed_space, ctx)
         && can_view_record(viewer, post_uri, post_space, ctx)
+}
+
+/// Whether a hidden feed generator's `service` may answer for it, given the
+/// state of the space it lives in. Umbrae admits no new reader for a
+/// generator:
+/// - **a community space:** the community's own app, `CommunityRef::app`,
+///   the only reader. `state.community` must be set and its policy pass
+///   [`crate::space::check_community_policy`];
+/// - **an everyone space:** the published policy's `managingApp`, which
+///   alone knows who is admitted;
+/// - **a group or followers space:** any service ref; it serves only if it
+///   reads the space through a member's delegation, within `allowedApps`.
+///
+/// Anything else, or a generator naming another service, is unavailable,
+/// and clients don't call it.
+pub fn generator_service_ok(generator: &FeedGenerator, state: &SpaceState) -> bool {
+    let space = &state.space;
+    if space.space_type() != SPACE_TYPE {
+        return false;
+    }
+    if is_community_space(space) {
+        return match (&state.community, &state.policy) {
+            (Some(c), Some(p)) => {
+                crate::space::check_community_policy(space, c, p).is_ok()
+                    && generator.service == c.app()
+            }
+            _ => false,
+        };
+    }
+    if space.skey() == EVERYONE_SKEY {
+        return matches!(&state.policy, Some(Policy::Managed(p))
+            if p.publish_policy && generator.service == p.managing_app);
+    }
+    is_valid_tid(space.skey()) || space.skey() == FOLLOWERS_SKEY
 }
 
 /// What a thread view shows for a post it refers to: a reply's parent,
@@ -170,7 +206,8 @@ pub fn profile_for_viewer(
 
 /// Whether `viewer` may see a list subscription: it's in its owner's
 /// only-me space, they may see it (so they're the owner), and they may
-/// still see the list it names.
+/// still see the list it names. A public list needs no `list_space`: its
+/// client fetches the list itself.
 pub fn can_view_list_subscription(
     viewer: Option<&str>,
     subscription: &SpaceRecordUri,
@@ -179,13 +216,15 @@ pub fn can_view_list_subscription(
     list_space: Option<&SpaceState>,
     ctx: &impl ViewContext,
 ) -> bool {
-    let Target::Hidden(list) = &sub.list.target else {
-        return false;
-    };
-    is_only_me(subscription.space())
+    let own = is_only_me(subscription.space())
         && subscription.author() == subscription.space().authority()
-        && can_view_record(viewer, subscription, only_me, ctx)
-        && list_space.is_some_and(|s| can_view_record(viewer, list, s, ctx))
+        && can_view_record(viewer, subscription, only_me, ctx);
+    match &sub.list.target {
+        Target::Hidden(list) => {
+            own && list_space.is_some_and(|s| can_view_record(viewer, list, s, ctx))
+        }
+        Target::Public(_) => own,
+    }
 }
 
 #[cfg(test)]
@@ -354,6 +393,70 @@ mod tests {
         let mut removed = space_of(ALICE);
         removed.members.insert(ALICE, rw(false, false));
         assert!(!sees(BOB, &feed, &removed));
+    }
+
+    fn generator(space: &SpaceRef, service: &str) -> FeedGenerator {
+        let uri = space
+            .record(space.authority(), umbrae_lexicons::FEED_GENERATOR, RKEY)
+            .unwrap();
+        let v = map(&[
+            ("$type", t(umbrae_lexicons::FEED_GENERATOR)),
+            ("service", t(service)),
+            ("displayName", t("Picks")),
+            ("createdAt", t("2026-11-28T10:00:00Z")),
+        ]);
+        match validate_record(&uri, &v) {
+            Ok(Some(Record::FeedGenerator(g))) => *g,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_generators_service_must_be_a_reader_the_space_already_has() {
+        const OTHER: &str = "did:web:other.example#umbrae_app";
+        // A community: the community's app only, and only with its ref and
+        // a policy that passes.
+        let alices = space_of(ALICE);
+        assert!(generator_service_ok(
+            &generator(&alices.space, APP),
+            &alices
+        ));
+        assert!(!generator_service_ok(
+            &generator(&alices.space, OTHER),
+            &alices
+        ));
+        let mut no_ref = space_of(ALICE);
+        no_ref.community = None;
+        assert!(!generator_service_ok(
+            &generator(&alices.space, APP),
+            &no_ref
+        ));
+        let mut lookalike = space_of(ALICE);
+        lookalike.policy = Some(managed_policy(OTHER));
+        assert!(!generator_service_ok(
+            &generator(&alices.space, OTHER),
+            &lookalike
+        ));
+        // Everyone: the published policy's managing app only.
+        let e = SpaceState::new(everyone_space(ALICE).unwrap(), Some(managed_policy(APP)));
+        assert!(generator_service_ok(&generator(&e.space, APP), &e));
+        assert!(!generator_service_ok(&generator(&e.space, OTHER), &e));
+        let unknown = SpaceState::new(everyone_space(ALICE).unwrap(), None);
+        assert!(!generator_service_ok(&generator(&e.space, APP), &unknown));
+        // A group or followers space: any service ref.
+        let g = member_state(
+            group_space(ALICE, GROUP).unwrap(),
+            group_policy(None),
+            &[BOB],
+        );
+        let f = member_state(followers_space(ALICE).unwrap(), group_policy(None), &[BOB]);
+        for s in [&g, &f] {
+            assert!(generator_service_ok(&generator(&s.space, OTHER), s));
+        }
+        // A generator checked against another space's state never passes
+        // there by accident: only-me is no audience.
+        let me = SpaceState::new(only_me_space(ALICE).unwrap(), Some(only_me_policy()));
+        assert!(!generator_service_ok(&generator(&g.space, OTHER), &me));
     }
 
     #[test]
@@ -554,6 +657,40 @@ mod tests {
             &sub,
             &only_me,
             Some(&left),
+            &OK
+        ));
+        // A public list: its owner sees the subscription, nobody else.
+        let public = map(&[
+            ("$type", t(LIST_SUBSCRIPTION)),
+            (
+                "list",
+                Value::Map(map(&[
+                    (
+                        "uri",
+                        t(&format!("at://{CAROL}/app.bsky.graph.list/{RKEY}")),
+                    ),
+                    ("cid", t(&Cid::for_drisl(b"x").to_string())),
+                ])),
+            ),
+            ("createdAt", t("2026-11-26T10:00:00Z")),
+        ]);
+        let Ok(Some(Record::ListSubscription(ps))) = validate_record(&uri, &public) else {
+            panic!("public subscription should validate");
+        };
+        assert!(can_view_list_subscription(
+            Some(BOB),
+            &uri,
+            &ps,
+            &only_me,
+            None,
+            &OK
+        ));
+        assert!(!can_view_list_subscription(
+            Some(ALICE),
+            &uri,
+            &ps,
+            &only_me,
+            None,
             &OK
         ));
     }

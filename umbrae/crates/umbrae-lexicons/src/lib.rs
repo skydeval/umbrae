@@ -32,7 +32,10 @@
 //! | `tools.umbrae.private.declaration` | in the public repo: the account is private, and its serving app |
 //!
 //! A `tools.umbrae.space` space also holds `com.atproto.label.record`, the
-//! spec's in-space labels ([`validate_space_label`]).
+//! spec's in-space labels ([`validate_space_label`]), and two native
+//! records: `app.bsky.graph.block` in the owner's block space (key
+//! `blocks`), a hidden block, and `app.bsky.actor.status` at `self` in the
+//! profile space, a hidden status.
 //!
 //! Validation works on decoded DRISL maps, as they come out of a space
 //! repo (STAR archive, `listRepoOps` or `getRecord`). Unknown fields are
@@ -49,8 +52,8 @@ mod space_label;
 mod validate;
 
 pub use community::{
-    community_skey, is_community_skey, CommunityRef, Feed, ListSubscription, MAX_FEEDS_PER_POST,
-    MAX_FEED_AUTHORS,
+    community_skey, is_community_skey, CommunityRef, Feed, FeedGenerator, ListSubscription,
+    MAX_FEEDS_PER_POST, MAX_FEED_AUTHORS,
 };
 pub use migrate::upgrade_space_uris;
 
@@ -60,15 +63,16 @@ pub use labeler::{
     ReasonGroup, ReasonStrings, RetiredKey,
 };
 pub use list::{
-    validate_list_record, Exemption, ExemptionKind, List, ListAction, ListItem, ListRecord,
-    ListRef, Purpose, EXEMPTION_LABEL, EXEMPTION_LABELER, EXEMPTION_LIST,
+    validate_list_record, Exemption, ExemptionKind, List, ListAction, ListItem, ListOptOut,
+    ListRecord, ListRef, Purpose, Starterpack, EXEMPTION_LABEL, EXEMPTION_LABELER, EXEMPTION_LIST,
 };
 pub use private::{validate_private_record, Approval, PrivatePost, PrivateRecord, Rule, Rules};
 pub use social::{
-    Audience, Follow, Postgate, Profile, ProfileLink, PronounSet, ReplyRule, Threadgate,
-    AUDIENCE_COMMUNITY, AUDIENCE_EVERYONE, AUDIENCE_FOLLOWERS, AUDIENCE_GROUP, AUDIENCE_PRIVATE,
-    MAX_LINK_TITLE, MAX_PROFILE_AUDIENCES, MAX_PROFILE_LINKS, MAX_PRONOUN_FORMS, MAX_PRONOUN_SETS,
-    RULE_DISABLE, RULE_FOLLOWER, RULE_FOLLOWING, RULE_LIST, RULE_MENTION,
+    Audience, Block, Follow, Postgate, Profile, ProfileLink, PronounSet, ReplyRule, Status,
+    Threadgate, Verification, AUDIENCE_COMMUNITY, AUDIENCE_EVERYONE, AUDIENCE_FOLLOWERS,
+    AUDIENCE_GROUP, AUDIENCE_PRIVATE, MAX_LINK_TITLE, MAX_PROFILE_AUDIENCES, MAX_PROFILE_LINKS,
+    MAX_PRONOUN_FORMS, MAX_PRONOUN_SETS, RULE_DISABLE, RULE_FOLLOWER, RULE_FOLLOWING, RULE_LIST,
+    RULE_MENTION,
 };
 pub use space_label::{validate_space_label, SpaceLabel, SpaceLabelSubject};
 pub use validate::{
@@ -171,9 +175,30 @@ pub const BSKY_THREADGATE: &str = "app.bsky.feed.threadgate";
 pub const BSKY_POSTGATE: &str = "app.bsky.feed.postgate";
 /// A public list, as a `#list` rule names it.
 pub const BSKY_LIST: &str = "app.bsky.graph.list";
+/// A hidden block: the native record, in the owner's block space.
+pub const BSKY_BLOCK: &str = "app.bsky.graph.block";
+/// A hidden status: the native record, at `self` in the profile space.
+pub const BSKY_STATUS: &str = "app.bsky.actor.status";
+/// The one status value this version knows; readers show no other.
+pub const STATUS_LIVE: &str = "app.bsky.actor.status#live";
+/// A hidden verification: the native record, by an audience space's
+/// authority.
+pub const BSKY_VERIFICATION: &str = "app.bsky.graph.verification";
+/// A hidden feed generator, served by `tools.umbrae.feed.getFeedSkeleton`.
+pub const FEED_GENERATOR: &str = "tools.umbrae.feedGenerator";
+/// A hidden starter pack.
+pub const STARTERPACK: &str = "tools.umbrae.starterpack";
+/// Leaving a hidden reference list's presentation.
+pub const LIST_OPT_OUT: &str = "tools.umbrae.listOptOut";
+/// A hidden feed generator's skeleton, at the service it names.
+pub const FEED_GET_SKELETON: &str = "tools.umbrae.feed.getFeedSkeleton";
+/// The block space's key: the owner's hidden blocks, and nothing else.
+pub const BLOCKS_SKEY: &str = "blocks";
+/// Handing a community app the caller's block list.
+pub const COMMUNITY_REGISTER_BLOCKS: &str = "tools.umbrae.community.registerBlocks";
 /// The collections of a private space that a public alias may name: the
 /// native ones and the rules. The space type also lists
-/// [`PRIVATE_APPROVAL`].
+/// [`PRIVATE_APPROVAL`] and [`SPACE_LABEL`].
 pub const PRIVATE_COLLECTIONS: [&str; 6] = [
     BSKY_POST,
     BSKY_REPOST,
@@ -216,6 +241,22 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/postgate.json"),
     ),
     (FEED, include_str!("../lexicons/tools/umbrae/feed.json")),
+    (
+        FEED_GENERATOR,
+        include_str!("../lexicons/tools/umbrae/feedGenerator.json"),
+    ),
+    (
+        STARTERPACK,
+        include_str!("../lexicons/tools/umbrae/starterpack.json"),
+    ),
+    (
+        LIST_OPT_OUT,
+        include_str!("../lexicons/tools/umbrae/listOptOut.json"),
+    ),
+    (
+        FEED_GET_SKELETON,
+        include_str!("../lexicons/tools/umbrae/feed/getFeedSkeleton.json"),
+    ),
     (
         LIST_SUBSCRIPTION,
         include_str!("../lexicons/tools/umbrae/listSubscription.json"),
@@ -288,6 +329,10 @@ pub const LEXICONS: &[(&str, &str)] = &[
     (
         COMMUNITY_REGISTER_PROFILE,
         include_str!("../lexicons/tools/umbrae/community/registerProfile.json"),
+    ),
+    (
+        COMMUNITY_REGISTER_BLOCKS,
+        include_str!("../lexicons/tools/umbrae/community/registerBlocks.json"),
     ),
     (
         COMMUNITY_DEFS,
@@ -424,9 +469,17 @@ mod tests {
                 POSTGATE,
                 FEED,
                 LIST_SUBSCRIPTION,
-                SPACE_LABEL
+                SPACE_LABEL,
+                BSKY_BLOCK,
+                BSKY_STATUS,
+                BSKY_VERIFICATION,
+                FEED_GENERATOR,
+                STARTERPACK,
+                LIST_OPT_OUT
             ]
         );
+        assert!(get(COMMUNITY_REGISTER_BLOCKS).is_some());
+        assert!(get(FEED_GET_SKELETON).is_some());
     }
 
     #[test]
@@ -467,6 +520,7 @@ mod tests {
             .collect();
         let mut want = PRIVATE_COLLECTIONS.to_vec();
         want.push(PRIVATE_APPROVAL);
+        want.push(SPACE_LABEL);
         assert_eq!(cols, want);
         // The approval is a TID-keyed record naming a DID, and the rules
         // carry the migration marker.

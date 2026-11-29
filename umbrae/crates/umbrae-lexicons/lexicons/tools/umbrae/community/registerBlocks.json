@@ -1,0 +1,58 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.registerBlocks",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Hand the app the caller's hidden block list, so it can lock the blocked accounts out of the caller's content it serves. The token is the caller's own fresh delegation for their block space (tools.umbrae.space at blocks); the app syncs the space at once, with the token and its own attestation, and treats the caller and each blocked account as blocked either way. A client calls this after every write to the block space (create or delete), and after joining or rejoining a community, at every community app where it's a member. The app keeps the list only while the caller is a member of one of its communities. It never shows a block notice for a hidden block: the blocked account sees only unavailable or not found. Members only, and rate-limited per caller. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "key",
+            "delegationToken"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "description": "The key of a community the caller belongs to at this app."
+            },
+            "delegationToken": {
+              "type": "string",
+              "description": "The caller's delegation token for their own block space, from com.atproto.space.getDelegationToken."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [],
+          "properties": {}
+        }
+      },
+      "errors": [
+        {
+          "name": "CommunityNotFound",
+          "description": "Not a community this managing app manages."
+        },
+        {
+          "name": "NotAllowed",
+          "description": "The caller isn't a member."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The managing app doesn't admit this account."
+        },
+        {
+          "name": "BlocksNotFound",
+          "description": "The app couldn't sync the block space: none exists, or the token was refused. The app drops any block list it holds for the caller, so a deleted block space unblocks everywhere."
+        }
+      ]
+    }
+  }
+}

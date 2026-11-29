@@ -103,11 +103,13 @@ Every record goes in its author's own space for the community: posts, replies, l
 
 ## Feeds
 
-Feeds are author-driven: there's no algorithm.
+`tools.umbrae.feed` is author-driven; a feed generator's ranking is its service's.
 - **The feed record:** `tools.umbrae.feed {name, description?, avatar?, authors: [did], createdAt}`, with a TID key, in its builder's own community space. There are at most 5000 authors.
 - **Sending a post:** a post names the feeds it's sent to in `feeds`, as strong refs: at most 3, each a feed in the same community. A post goes to one space only, so it can't go to a feed and a group at once.
 - **Who sees what:** `can_view_feed_post` takes the post's and the feed's states. It shows a post in a feed when both spaces are one community, the post names the feed, its author is on the feed's **current** author list, and both records are visible. Taking someone off the list takes their posts out of the feed. The posts stay in the community.
 - **Readers:** the whole community can read any feed in it, through the app. Feeds don't span communities.
+- **Feed generators** (`tools.umbrae.feedGenerator`, see [Hidden feed generators](hidden-posts.md#hidden-feed-generators)) are a separate concept, alongside: a writer may put one in their own community space, and its `service` must be the community's app (`generator_service_ok`). The app syncs it like any record there and answers `tools.umbrae.feed.getFeedSkeleton` for it; one naming any other service is unavailable.
+- **Verifications** (`app.bsky.graph.verification`) in a writer's own community space are that writer's vouches to the community, served only through the app.
 
 ## Placeholders
 
@@ -136,6 +138,7 @@ A community's app serves `tools.umbrae.community.*` at the service its ref's `ap
 | `leave` | `key` | the caller | leave, withdraw a request, or decline an invitation |
 | `registerSpace` | `key` | writers | the caller's community space exists: the app syncs it at once and registers for notifications |
 | `registerProfile` | `key`, `delegationToken` | members | the app syncs the caller's profile space (see below) |
+| `registerBlocks` | `key`, `delegationToken` | members | the app syncs the caller's block space (see [Hidden blocks at a community app](#hidden-blocks-at-a-community-app)) |
 | `listMembers` | `key`, `state?`, `cursor?` | moderators | members, requests, invitations or removals, paged |
 | `decide` | `key`, `did`, `accept` | moderators | accept or refuse a request |
 | `invite` | `key`, `did`, `role?` | moderators | invite an account; one that already asked becomes a member |
@@ -154,7 +157,7 @@ An account has **one** hidden profile, so an edit reaches every audience at once
 - **Where it lives:** `tools.umbrae.profile` at `self` in the owner's profile space, `tools.umbrae.space` with the key `profile` (`profile_space`).
   - The space is created with `group_policy`, whose `allowed_apps` may limit which apps read it.
   - It has **no members**: the owner reads it as authority, and a client never calls `putMembers` on it.
-  - Only the profile belongs there. Readers ignore any other record in it.
+  - The profile and its status (`app.bsky.actor.status` at `self`, see [Hidden status](accounts.md#hidden-status)) belong there. Readers ignore any other record in it. There's still one profile.
 - **Who reads the record:** the owner, and the apps the owner delegates to: its serving app, and the app of each community audience. Anyone else's delegation is refused as `SpaceNotFound`. An app returns the audience list only to the owner and to moderation.
 - **Who sees the profile:** the record lists its `audiences`. An app shows the profile, and serves its blobs, to anyone in one of them it serves (`can_view_profile`, `can_view_profile_blob`):
 
@@ -172,7 +175,7 @@ An account has **one** hidden profile, so an edit reaches every audience at once
   - an audience type a reader doesn't know grants nothing, and a client editing the record writes such entries back unchanged;
   - **a sound profile space:** its policy must pass `check_policy` (members published, not public) and its published member list must be empty. Otherwise the profile shows to nobody, the owner included, so the owner's client notices and repairs it. Members, seen or not, could read the list and get past it.
 
-A profile never lives in only-me, because nobody else can read only-me, the serving app included.
+A profile never lives in only-me: only-me holds the owner's bookmarks, hidden follows, lists and exemptions, a credential reads the whole space, and the owner delegates it only to its own serving app, never to a community app.
 
 ### Community audiences
 
@@ -205,6 +208,16 @@ An app answers two queries, with the same service auth and `atproto-proxy` routi
 - **Or the app fetches them itself:** a serving app holding the owner's OAuth session, with read scope on the profile space, fetches delegations on its own.
 - **Otherwise:** a write reaches the app only at its next sync. Blocks, account state and audience membership are checked live, so they're never delayed.
 
+### Hidden blocks at a community app
+
+A member's hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) reach each community app where it's a member, reader or writer, through `tools.umbrae.community.registerBlocks {key, delegationToken}`:
+- **When:** after every write to the block space (create or delete), and after joining or rejoining.
+- **The token:** the caller's own fresh delegation for its block space. The app syncs it at once, with that token and its own attestation. The block space holds nothing but the list, so the app gets nothing else.
+- **Answers:** `NotAllowed` to a non-member, and rate-limited per caller. If the app can't sync (no space, or a refused token), it answers `BlocksNotFound` and drops any list it holds for the caller, so a deleted block space unblocks everywhere.
+- **Holding it:** the app keeps the list only while the owner is a member of one of its communities, as for the profile.
+- **Enforcing it:** the app folds the list into its blocks, so the blocked account stops seeing the owner's posts, replies, likes, reposts, quotes, feeds and lists in the community, and its profile and status, with no block notice.
+- **Known limits:** the app reads the whole list, which the owner's client says the first time it hands it to a community app. A community the client doesn't know about (an operator added the owner in the admin) gets no list until the client learns of it, so the block fails open there until then.
+
 ### Moderation
 
 Hidden means hidden from the public and outsiders, not from moderators. An app makes a profile available to moderation the same way as hidden posts:
@@ -235,6 +248,7 @@ Moderators get the profile, its blobs and the audiences it's shown to. They're n
   - A subscribed mod list applies with the subscription's `action`, `mute` or `block`, chosen by the subscriber ([Applying a mod list](lists.md#applying-a-mod-list)).
   - A subscribed curate list reads as a feed.
 - **Named sharing:** `tools.umbrae.listSpace` (named subscribers who can't see each other) stays for private sharing.
+- **Starter packs and reference lists** ([Starter packs](lists.md#starter-packs)) may live in a writer's own community space too, served only through the app. Members opt out of a reference list in their own space for the community.
 
 ### Sharing a list with a community
 

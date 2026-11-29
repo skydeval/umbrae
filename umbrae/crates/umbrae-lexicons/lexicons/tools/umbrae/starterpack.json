@@ -1,0 +1,57 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.starterpack",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "A hidden starter pack: the Umbrae equivalent of app.bsky.graph.starterpack, for one audience. Written by the authority of a group, followers, own community or everyone space, at a TID; never in only-me, the profile, the block or a list space. Shown to the space's audience (in a community, only through the community's app); its list's entries show only to viewers who may see the list, without accounts that opted out (tools.umbrae.listOptOut). Following from it writes ordinary follows and grants no membership of anything; a hidden follow may carry via naming the pack, and a public follow never does.",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": [
+          "name",
+          "list",
+          "createdAt"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "maxGraphemes": 50
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 3000,
+            "maxGraphemes": 300
+          },
+          "descriptionFacets": {
+            "type": "array",
+            "items": {
+              "type": "ref",
+              "ref": "app.bsky.richtext.facet"
+            }
+          },
+          "list": {
+            "type": "string",
+            "format": "record-key",
+            "description": "The TID key of a tools.umbrae.list with purpose reference or curate, in the same repo and space."
+          },
+          "feeds": {
+            "type": "array",
+            "maxLength": 3,
+            "items": {
+              "type": "ref",
+              "ref": "com.atproto.repo.strongRef"
+            },
+            "description": "tools.umbrae.feedGenerator records in the pack's own space, or in a community, tools.umbrae.feedGenerator or tools.umbrae.feed records in any space of the same community."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "datetime"
+          }
+        }
+      }
+    }
+  }
+}

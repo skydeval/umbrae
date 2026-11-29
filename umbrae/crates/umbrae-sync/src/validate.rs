@@ -102,6 +102,38 @@ mod tests {
             .record("did:example:c", SPACE_LABEL, "3mbaaaaaaaal2")
             .unwrap();
         assert!(matches!(check(&pl, &label), Checked::SpaceLabel(x) if x.record().is_none()));
+        // The native records Umbrae maps: a block in the block space, a
+        // status in the profile space.
+        let blocks = SpaceRef::new("did:example:a", SPACE_TYPE, "blocks").unwrap();
+        let block = BTreeMap::from([
+            ("$type".to_owned(), t("app.bsky.graph.block")),
+            ("subject".to_owned(), t("did:example:b")),
+            ("createdAt".to_owned(), t("2026-11-28T10:00:00Z")),
+        ]);
+        let bu = blocks
+            .record("did:example:a", "app.bsky.graph.block", "3mbaaaaaaaaa2")
+            .unwrap();
+        assert!(matches!(
+            check(&bu, &block),
+            Checked::Hidden(Record::Block(_))
+        ));
+        let in_group = group
+            .record("did:example:a", "app.bsky.graph.block", "3mbaaaaaaaaa2")
+            .unwrap();
+        assert!(matches!(check(&in_group, &block), Checked::Invalid(_)));
+        let profile = SpaceRef::new("did:example:a", SPACE_TYPE, "profile").unwrap();
+        let status = BTreeMap::from([
+            ("$type".to_owned(), t("app.bsky.actor.status")),
+            ("status".to_owned(), t("app.bsky.actor.status#live")),
+            ("createdAt".to_owned(), t("2026-11-28T10:00:00Z")),
+        ]);
+        let su = profile
+            .record("did:example:a", "app.bsky.actor.status", "self")
+            .unwrap();
+        assert!(matches!(
+            check(&su, &status),
+            Checked::Hidden(Record::Status(_))
+        ));
         let member = group
             .record(
                 "did:example:a",

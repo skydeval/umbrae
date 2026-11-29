@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "A blob of an account's hidden profile (avatar, banner or link icon), for a viewer who may see the profile. Served and authenticated as tools.umbrae.actor.getProfile. The app serves a blob only if the profile refers to it; the viewer checks the bytes against the CID.",
+      "description": "A blob of an account's hidden profile (avatar, banner or link icon) or of its status (the external embed's thumb), for a viewer who may see the profile. Served and authenticated as tools.umbrae.actor.getProfile. The app serves a blob only if the profile refers to it, or the status does while the status shows to that viewer; the viewer checks the bytes against the CID.",
       "parameters": {
         "type": "params",
         "required": [
@@ -33,7 +33,7 @@
         },
         {
           "name": "BlobNotFound",
-          "description": "The profile doesn't refer to this blob, or the app can't fetch it."
+          "description": "Neither the profile nor a current status refers to this blob, or the app can't fetch it."
         }
       ]
     }

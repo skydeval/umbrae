@@ -48,6 +48,23 @@
               "format": "language"
             }
           },
+          "labels": {
+            "type": "union",
+            "refs": [
+              "com.atproto.label.defs#selfLabels"
+            ],
+            "description": "Self-label values for this post, as on app.bsky.feed.post: content warnings that apply to the hidden post as they do to a public one."
+          },
+          "tags": {
+            "type": "array",
+            "maxLength": 8,
+            "items": {
+              "type": "string",
+              "maxLength": 640,
+              "maxGraphemes": 64
+            },
+            "description": "Additional hashtags, as on app.bsky.feed.post."
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime"

@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "space",
-      "description": "One author's hidden posts for one group of people. The author is the space authority; the space is a memberspace (or a personalspace for only-me) whose member list is published to members only. A group's key is a TID; a private account's approved followers use the key followers; only-me uses the key self. Special keys: self (only me), followers (a private account's approved followers), everyone (everyone with Umbrae, a managedspace), c- followed by 32 base32 characters (one author's space for a community, derived from the community's ref: a managedspace naming the community's app, which holds membership and is its only reader), profile (the owner's one hidden profile: a memberspace with no members, read by the owner's serving app). In-space labels (com.atproto.label.record): the authority's !takedown takes a record down; other labels count only from the space's label writers. In an everyone space, those are its non-authority writers, where the reader trusts them as labelers; in a community space, the community's named labeler, whose !takedown is the community's; in a group or followers space, its members, where the reader trusts them as labelers; in any other space, none.",
+      "description": "One author's hidden posts for one group of people. The author is the space authority; the space is a memberspace (or a personalspace for only-me) whose member list is published to members only. A group's key is a TID; a private account's approved followers use the key followers; only-me uses the key self. Special keys: self (only me), followers (a private account's approved followers), everyone (everyone with Umbrae, a managedspace), c- followed by 32 base32 characters (one author's space for a community, derived from the community's ref: a managedspace naming the community's app, which holds membership and is its only reader), profile (the owner's one hidden profile and its app.bsky.actor.status at self: a memberspace with no members, read by the owner's serving app), blocks (the owner's hidden blocks, native app.bsky.graph.block records at TIDs and nothing else: a personalspace, read by the apps that gate the owner's hidden content on the owner's delegation, and by community apps through tools.umbrae.community.registerBlocks). Verifications (app.bsky.graph.verification), feed generators (tools.umbrae.feedGenerator) and starter packs (tools.umbrae.starterpack) are written by the authority of a group, followers, own community or everyone space, for its audience; opt-outs of a reference list (tools.umbrae.listOptOut) by the list's audience, in the list's space, or in a community in the opter's own space. In-space labels (com.atproto.label.record): the authority's !takedown takes a record down; other labels count only from the space's label writers. In an everyone space, those are its non-authority writers, where the reader trusts them as labelers; in a community space, the community's named labeler, whose !takedown is the community's; in a group or followers space, its members, where the reader trusts them as labelers; in any other space, none.",
       "key": "any",
       "title": "Umbrae hidden posts",
       "collections": [
@@ -22,7 +22,13 @@
         "tools.umbrae.postgate",
         "tools.umbrae.feed",
         "tools.umbrae.listSubscription",
-        "com.atproto.label.record"
+        "com.atproto.label.record",
+        "app.bsky.graph.block",
+        "app.bsky.actor.status",
+        "app.bsky.graph.verification",
+        "tools.umbrae.feedGenerator",
+        "tools.umbrae.starterpack",
+        "tools.umbrae.listOptOut"
       ]
     }
   }

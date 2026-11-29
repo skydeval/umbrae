@@ -1,0 +1,242 @@
+{
+  "records": {
+    "app.bsky.actor.contentVisibilityDeclaration": {
+      "status": "n/a",
+      "reason": "a request about algorithmic recommendation: hidden content never enters public discovery surfaces, and hidden feed generators read and honor the author's public declaration, as any generator would",
+      "reviewed": "sha256:67957b0fe543ac7685bca59079ec12afd81b501d62991bb7b9506ebfc9bea5c4"
+    },
+    "app.bsky.actor.link": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.profile", "spaceType": "tools.umbrae.space", "spaces": ["profile"], "note": "folded into the profile as #link, inline" }
+      ],
+      "fields": {
+        "title": "up to 30 graphemes in tools.umbrae.profile#link, not 40: loosening it would make old readers drop the whole profile",
+        "icon": "up to 1 MB in tools.umbrae.profile#link, not 100 KB"
+      },
+      "reviewed": "sha256:602b27663fe4dbb047db540882bc023557473fe74303c33f051d11365be34926"
+    },
+    "app.bsky.actor.profile": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.profile", "spaceType": "tools.umbrae.space", "spaces": ["profile"] }
+      ],
+      "fields": {
+        "links": "inline tools.umbrae.profile#link entries, not strongRefs to app.bsky.actor.link records: one record keeps the audiences atomic for the single profile",
+        "joinedViaStarterPack": "not applicable: a public growth attribution with no reader inside an audience",
+        "pinnedPost": "also a hidden or private post of the owner's, shown only to viewers who may see it"
+      },
+      "reviewed": "sha256:4b12d84f696feb053f5239bae520f606f7039c74837cdecb8a23e8c2b1471c64"
+    },
+    "app.bsky.actor.status": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "app.bsky.actor.status", "native": true, "spaceType": "tools.umbrae.space", "spaces": ["profile"], "note": "at self, by the owner, shown exactly where the profile is" }
+      ],
+      "fields": {
+        "embed": "app.bsky.embed.external only, with an https link: the union is open at the PDS, so this is Umbrae's rule"
+      },
+      "reviewed": "sha256:37d144c4322daaaf5d5ce9c1097f20806c6cb40c8f977e4d92cc552dda6e6fa4"
+    },
+    "app.bsky.feed.generator": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.feedGenerator", "spaceType": "tools.umbrae.space", "spaces": ["group", "followers", "community", "everyone"], "note": "served by tools.umbrae.feed.getFeedSkeleton at its service" }
+      ],
+      "fields": {
+        "did": "service, a did#serviceId: in a community the community's app, in an everyone space the managing app, in a group or followers space an app the authority admits",
+        "acceptsInteractions": "left out: app.bsky.feed.sendInteractions is for the public AppView",
+        "avatar": "png, jpeg or webp, as Umbrae's other images"
+      },
+      "reviewed": "sha256:0f7203f406b9adda931baf8041229e09e2248e1f297c27b8e0bbf40b85ea88bd"
+    },
+    "app.bsky.feed.like": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.like", "spaceType": "tools.umbrae.space", "spaces": ["group", "only-me", "followers", "community", "everyone"] },
+        { "nsid": "app.bsky.feed.like", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "reviewed": "sha256:56b178fa4f4d5e0d3a0cacf71e350848719af02c24df61ef0a98df515f019202"
+    },
+    "app.bsky.feed.post": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.post", "spaceType": "tools.umbrae.space", "spaces": ["group", "only-me", "followers", "community", "everyone"] },
+        { "nsid": "app.bsky.feed.post", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "fields": {
+        "entities": "deprecated upstream",
+        "feeds": "an Umbrae addition: community feeds the post is sent to"
+      },
+      "reviewed": "sha256:d4c753a4bf7b03f10557ea18cc5eb6731aa9346b0a4c2f75bc977a872677a4ac"
+    },
+    "app.bsky.feed.postgate": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.postgate", "spaceType": "tools.umbrae.space", "spaces": ["group", "only-me", "followers", "community", "everyone"] },
+        { "nsid": "app.bsky.feed.postgate", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "reviewed": "sha256:06fab0b2dc0d532c55c21024e0603622f85ee9f3711f113a14f61bb22cc70fac"
+    },
+    "app.bsky.feed.repost": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.repost", "spaceType": "tools.umbrae.space", "spaces": ["group", "only-me", "followers", "community", "everyone"] },
+        { "nsid": "app.bsky.feed.repost", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "reviewed": "sha256:69caebb90ca127c71d7caabefc9bbb8d8fa0c0d193a22b080b8c64c8f8a7e58a"
+    },
+    "app.bsky.feed.threadgate": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.threadgate", "spaceType": "tools.umbrae.space", "spaces": ["group", "only-me", "followers", "community", "everyone"] },
+        { "nsid": "app.bsky.feed.threadgate", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "fields": {
+        "allow": "#listRule.list is the TID key of one of the author's personal lists; #followerRule means approved followers; #followingRule includes hidden follows"
+      },
+      "reviewed": "sha256:c397f51ab9592d12f96e03255a16575be180e39e7d86912977c7c8dfdfb7b8cf"
+    },
+    "app.bsky.graph.block": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "app.bsky.graph.block", "native": true, "spaceType": "tools.umbrae.space", "spaces": ["blocks"], "note": "a hidden block, read by the apps that gate the owner's hidden content and folded into their blocks" }
+      ],
+      "reviewed": "sha256:4059a9cc9602ea513c661abf0432fd96de8f315da9c7ab70266e212cb40ae80c"
+    },
+    "app.bsky.graph.follow": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.follow", "spaceType": "tools.umbrae.space", "spaces": ["only-me"] }
+      ],
+      "fields": {
+        "via": "a tools.umbrae.starterpack by its at:space URI, or a public app.bsky.graph.starterpack; checked, not returned"
+      },
+      "reviewed": "sha256:ecf9c92d2a09200c4649793d7ff7242ea7782ae7e0099918763c097b85dab6ff"
+    },
+    "app.bsky.graph.list": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.list", "spaceType": "tools.umbrae.space", "spaces": ["only-me", "group", "followers", "community", "everyone"] },
+        { "nsid": "tools.umbrae.list", "spaceType": "tools.umbrae.listSpace", "spaces": ["list-space"] }
+      ],
+      "fields": {
+        "purpose": "mod, curate and reference in place of #modlist, #curatelist and #referencelist (block and mute are legacy mod lists)"
+      },
+      "reviewed": "sha256:f52579916d0a348f138a3f20f91d9fdcb75d5c7aec95ece190a99332080d8d44"
+    },
+    "app.bsky.graph.listblock": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.listSubscription", "spaceType": "tools.umbrae.space", "spaces": ["only-me"], "note": "with action block; applied client-side only" }
+      ],
+      "fields": {
+        "subject": "the subscription's list: a hidden list or a public app.bsky.graph.list; a public one applies only as #modlist (public_list_action), in the subscriber's client only"
+      },
+      "reviewed": "sha256:8a1d5e8ab06987f5f33aba119e37d8db5f261eaa1470a4907ccd8690f15c4524"
+    },
+    "app.bsky.graph.listitem": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.listitem", "spaceType": "tools.umbrae.space", "spaces": ["only-me", "group", "followers", "community", "everyone"] },
+        { "nsid": "tools.umbrae.listitem", "spaceType": "tools.umbrae.listSpace", "spaces": ["list-space"] }
+      ],
+      "fields": {
+        "list": "the TID key of a list in the same repo and space, not an at-uri; a shared list's entries have none"
+      },
+      "reviewed": "sha256:ac0b7d0885a8485d15e4af60fcaa08cc7f9b301665b8f0acd6c00e4967f7802f"
+    },
+    "app.bsky.graph.referencelistoptout": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.listOptOut", "spaceType": "tools.umbrae.space", "spaces": ["group", "followers", "community", "everyone"], "note": "in the list's own space, or in a community the opter's own space" }
+      ],
+      "fields": {
+        "subject": "a strongRef to a tools.umbrae.list with purpose reference, not an at-uri of an app.bsky.graph.list"
+      },
+      "reviewed": "sha256:24a8bab6042cd75c27882f0bc196da3079b080ec65b38a0da25d813b3c115ab0"
+    },
+    "app.bsky.graph.starterpack": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.starterpack", "spaceType": "tools.umbrae.space", "spaces": ["group", "followers", "community", "everyone"] }
+      ],
+      "fields": {
+        "list": "the TID key of a tools.umbrae.list with purpose reference or curate, in the same repo and space",
+        "feeds": "strongRefs to tools.umbrae.feedGenerator records in the pack's space, or in a community also tools.umbrae.feed records, not #feedItem at-uris"
+      },
+      "reviewed": "sha256:8db9bde168cb97c24bbee5c44fa2527fab44ec68a5906938bc3ff203cfe180f1"
+    },
+    "app.bsky.graph.verification": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "app.bsky.graph.verification", "native": true, "spaceType": "tools.umbrae.space", "spaces": ["group", "followers", "community", "everyone"], "note": "by the space's authority, a vouch to its audience; trust stays the reader's" }
+      ],
+      "reviewed": "sha256:5dd609ded747fa018e579a26747cfecf4c61b0249f19363c5d052c596443149c"
+    },
+    "app.bsky.labeler.service": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "tools.umbrae.labelerProfile", "spaceType": "tools.umbrae.labeler", "spaces": ["labeler"] },
+        { "nsid": "tools.umbrae.labelerPolicies", "spaceType": "tools.umbrae.labeler", "spaces": ["labeler"] },
+        { "nsid": "tools.umbrae.labelerReasons", "spaceType": "tools.umbrae.labeler", "spaces": ["labeler"] }
+      ],
+      "fields": {
+        "labels": "not applicable: nothing reads self-labels on a private labeler's declaration"
+      },
+      "reviewed": "sha256:fb4c30a2a989cf28065daa428d43f36e0071c35942797c2d2c3e241a88f61264"
+    },
+    "app.bsky.notification.declaration": {
+      "status": "n/a",
+      "reason": "it governs who may subscribe to notifications about the account's public activity; notifications about hidden content come only from the serving or community app, under the audience rules",
+      "reviewed": "sha256:788145e97b61d6ce0b4e720e62d931239025635d0bb2c06296a8ea2a78a21abf"
+    },
+    "chat.bsky.actor.declaration": {
+      "status": "n/a",
+      "reason": "chat is a service with its own API, not records in spaces, and it needs the declaration public to decide who may message whom",
+      "reviewed": "sha256:6f445875d154c64b8644795cfe0e22df7199cc001106fffe573f5f18d8720618"
+    },
+    "com.atproto.label.record": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "com.atproto.label.record", "native": true, "spaceType": "tools.umbrae.space", "spaces": ["group", "followers", "community", "everyone"] },
+        { "nsid": "com.atproto.label.record", "native": true, "spaceType": "tools.umbrae.private", "spaces": ["private"] }
+      ],
+      "reviewed": "sha256:1df2db7566ecbd87a64a747dfb784085a2adbfa66f730d0cc046353fdf3c047c"
+    },
+    "com.atproto.lexicon.schema": {
+      "status": "n/a",
+      "reason": "lexicon resolution needs the schema public; Umbrae publishes its own lexicons this way",
+      "reviewed": "sha256:619b92d4180d5bf25a4840aa88434120ff767299f9a459d65559dd8627abd9a1"
+    },
+    "com.atproto.memberspace.member": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "com.atproto.memberspace.member", "native": true, "infrastructure": true, "spaces": ["group", "followers", "profile"], "note": "written by the PDS in the authority's repo; Umbrae reads published member lists" }
+      ],
+      "reviewed": "sha256:6f0808ae3a6680d8f77c66ddde3e4cc4acb2533f1ed53cd76ffb71eb0828bb0c"
+    },
+    "com.atproto.space.policy": {
+      "status": "covered",
+      "umbrae": [
+        { "nsid": "com.atproto.space.policy", "native": true, "infrastructure": true, "spaces": ["every space type"], "note": "written by the PDS in the authority's repo; Umbrae's policy checks read it" }
+      ],
+      "reviewed": "sha256:ed29519361d9a49196066ecadfb3b116d0f93420e2877816ccb3144b189ee4f7"
+    }
+  },
+  "outOfScope": {
+    "com.germnetwork.declaration": "third-party namespace bundled by the reference PDS",
+    "place.stream.chat.pinnedRecord": "third-party namespace bundled by the reference PDS",
+    "place.stream.chat.profile": "third-party namespace bundled by the reference PDS",
+    "place.stream.livestream": "third-party namespace bundled by the reference PDS",
+    "site.standard.document": "third-party namespace bundled by the reference PDS",
+    "site.standard.graph.recommend": "third-party namespace bundled by the reference PDS",
+    "site.standard.graph.subscription": "third-party namespace bundled by the reference PDS",
+    "site.standard.publication": "third-party namespace bundled by the reference PDS",
+    "site.standard.theme.basic": "third-party namespace bundled by the reference PDS",
+    "social.grain.favorite": "third-party namespace bundled by the reference PDS",
+    "social.grain.gallery": "third-party namespace bundled by the reference PDS",
+    "social.grain.gallery.item": "third-party namespace bundled by the reference PDS",
+    "social.grain.photo": "third-party namespace bundled by the reference PDS"
+  }
+}

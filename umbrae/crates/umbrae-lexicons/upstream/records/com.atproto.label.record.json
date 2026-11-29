@@ -1,0 +1,46 @@
+{
+  "defs": {
+    "main": {
+      "description": "Metadata tag on an atproto resource (eg, repo or record), published as a record in the labeler's repository. Currently ONLY intended to be used in atproto space repos, not the public broadcast repository. For public data, continue to use signed label objects. This guidance may be updated in the future.",
+      "key": "tid",
+      "record": {
+        "properties": {
+          "cid": {
+            "description": "Optionally, CID specifying the specific version of 'uri' resource this label applies to.",
+            "format": "cid",
+            "type": "string"
+          },
+          "cts": {
+            "description": "Timestamp when this label was created.",
+            "format": "datetime",
+            "type": "string"
+          },
+          "exp": {
+            "description": "Timestamp at which this label expires (no longer applies).",
+            "format": "datetime",
+            "type": "string"
+          },
+          "uri": {
+            "description": "URI of the record, repository (account), or other resource that this label applies to. Currently only intended for use in the context of atproto spaces.",
+            "format": "uri",
+            "type": "string"
+          },
+          "val": {
+            "description": "The short string name of the value or type of this label.",
+            "maxLength": 128,
+            "type": "string"
+          }
+        },
+        "required": [
+          "uri",
+          "val",
+          "cts"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "com.atproto.label.record",
+  "lexicon": 1
+}

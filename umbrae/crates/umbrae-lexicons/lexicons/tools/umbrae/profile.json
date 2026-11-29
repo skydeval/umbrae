@@ -92,6 +92,18 @@
             "maxGraphemes": 2000,
             "description": "Alt text for the banner."
           },
+          "pinnedPost": {
+            "type": "ref",
+            "ref": "com.atproto.repo.strongRef",
+            "description": "A post to pin: a public app.bsky.feed.post, a tools.umbrae.post of the owner's in one of its own tools.umbrae.space spaces, or the owner's own app.bsky.feed.post in its private space (by its at:space URI or its public alias). Readers show it only to a viewer who may see that post, and nothing otherwise. Naming a post in a group shows the group's key to every app that reads the profile."
+          },
+          "labels": {
+            "type": "union",
+            "refs": [
+              "com.atproto.label.defs#selfLabels"
+            ],
+            "description": "Self-label values on the hidden profile, as on app.bsky.actor.profile."
+          },
           "createdAt": {
             "type": "string",
             "format": "datetime"

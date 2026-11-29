@@ -1590,3 +1590,920 @@ pub(crate) fn media(
     );
     Ok(())
 }
+
+/// The JSON of `group_policy(None)`, as `createSpace` takes it.
+pub(crate) fn group_policy_json() -> Value {
+    let mut policy = json!({ "$type": "com.atproto.memberspace.policy" });
+    for (k, v) in group_policy(None).to_map() {
+        if let D::Bool(b) = v {
+            policy[k] = json!(b);
+        }
+    }
+    policy
+}
+
+/// Create a space, `Err` naming `what` on failure.
+pub(crate) fn create_space(
+    pds: &Pds,
+    who: &Account,
+    space: &SpaceRef,
+    policy: Value,
+    what: &str,
+) -> Result<(), String> {
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": space.space_type(), "skey": space.skey(), "policy": policy }),
+        &who.auth(),
+    )?
+    .ok(what)
+    .map(|_| ())
+}
+
+/// `putRecord` into a space; the CID of the written record.
+pub(crate) fn space_put(
+    pds: &Pds,
+    who: &Account,
+    space: &SpaceRef,
+    collection: &str,
+    rkey: &str,
+    record: &Value,
+) -> Result<String, String> {
+    Ok(pds
+        .post(
+            "com.atproto.space.putRecord",
+            &json!({ "space": space.to_string(), "repo": who.did, "collection": collection,
+                "rkey": rkey, "record": record }),
+            &who.auth(),
+        )?
+        .ok(&format!("putRecord {collection}"))?
+        .json()["cid"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned())
+}
+
+/// A serving app holding audience spaces, and admitting some accounts as
+/// everyone.
+struct Audiences(Vec<SpaceState>, Vec<String>);
+
+impl umbrae::profile::AudienceSource for Audiences {
+    fn state(&self, space: &SpaceRef) -> Option<&SpaceState> {
+        self.0.iter().find(|s| s.space == *space)
+    }
+    fn admits(&self, viewer: &str) -> bool {
+        self.1.iter().any(|v| v == viewer)
+    }
+}
+
+/// The 0.10.3 field gaps against a real PDS: a hidden post with self-labels
+/// and tags, a member's post with too many tags, a list with
+/// `descriptionFacets` and `labels`, the profile's `pinnedPost` and
+/// `labels`, and a subscription to a public mod list. Each record is
+/// written to the PDS, synced back by an app on a member's or the owner's
+/// delegation, and validated; then the visibility rules run on what came
+/// back.
+pub(crate) fn fields(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+) -> Result<(), String> {
+    use umbrae::list::{public_list_action, PUBLIC_MODLIST};
+    use umbrae::profile::{can_view_pinned_post, can_view_profile, PinnedState};
+    use umbrae::space::{only_me_space, profile_space};
+    use umbrae_lexicons::{AUDIENCE_EVERYONE, AUDIENCE_GROUP, LIST_SUBSCRIPTION};
+
+    let alice = crate::create_account(pds, "fdalice")?;
+    let bob = crate::create_account(pds, "fdbob")?;
+    let carol = crate::create_account(pds, "fdcarol")?;
+    let labels =
+        |v: &str| json!({ "$type": "com.atproto.label.defs#selfLabels", "values": [{ "val": v }] });
+
+    // A group with Bob in it. Alice posts with labels and tags; Bob writes
+    // a post with nine tags, which the PDS can't refuse.
+    let group = group_space(&alice.did, "3mbbbbbbbbbh2").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &group,
+        group_policy_json(),
+        "createSpace fields group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": group.to_string(), "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers fields")?;
+    let (pk, bad_k) = ("3mbaaaaaaah22", "3mbaaaaaaah23");
+    let p_uri = group
+        .record(&alice.did, POST, pk)
+        .map_err(|e| e.to_string())?;
+    let p_cid = space_put(
+        pds,
+        &alice,
+        &group,
+        POST,
+        pk,
+        &json!({ "$type": POST, "text": "content warning", "createdAt": CREATED,
+            "labels": labels("graphic-media"), "tags": ["art", "wip"] }),
+    )?;
+    space_put(
+        pds,
+        &bob,
+        &group,
+        POST,
+        bad_k,
+        &json!({ "$type": POST, "text": "too many", "createdAt": CREATED,
+            "tags": ["a", "b", "c", "d", "e", "f", "g", "h", "i"] }),
+    )?;
+    let g_sync = sync(pds, dir, &group, &bob, None)?;
+    let g_state = state_of(&group, &g_sync);
+    let mut post_ok = false;
+    let mut refused = Vec::new();
+    for (u, v) in umbrae_records(&group, &g_sync) {
+        match (u.rkey(), v) {
+            (k, Ok(Some(Record::Post(p)))) if k == pk => {
+                post_ok = p.labels == ["graphic-media"] && p.tags == ["art", "wip"]
+            }
+            (k, Err(e)) if k == bad_k => refused.push(e),
+            (_, other) => refused.push(format!("unexpected {other:?}")),
+        }
+    }
+    report.check(
+        "fields: a hidden post's self-labels and tags come back from Bob's sync and validate; a member's post with nine tags, which the PDS took, is refused",
+        if post_ok && refused == ["invalid record: tags must be an array of at most 8"] {
+            Ok("labels [graphic-media], tags [art, wip]".into())
+        } else {
+            Err(format!("post {post_ok}; refused {refused:?}"))
+        },
+    );
+
+    // The profile pins the group post; it shows to the group and to
+    // everyone the app admits.
+    let prof = profile_space(&alice.did).map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &prof,
+        group_policy_json(),
+        "createSpace fields profile",
+    )?;
+    space_put(
+        pds,
+        &alice,
+        &prof,
+        PROFILE,
+        SELF_RKEY,
+        &json!({ "$type": PROFILE, "displayName": "Alice", "createdAt": CREATED,
+            "labels": labels("!no-unauthenticated"),
+            "pinnedPost": { "uri": p_uri.to_string(), "cid": p_cid },
+            "audiences": [{ "$type": AUDIENCE_GROUP, "space": group.to_string() }, { "$type": AUDIENCE_EVERYONE }] }),
+    )?;
+    let p_sync = sync(pds, dir, &prof, &alice, None)?;
+    let p_state = state_of(&prof, &p_sync);
+    let prof_uri = prof
+        .record(&alice.did, PROFILE, SELF_RKEY)
+        .map_err(|e| e.to_string())?;
+    let profile = umbrae_records(&prof, &p_sync)
+        .into_iter()
+        .find_map(|(u, v)| match v {
+            Ok(Some(Record::Profile(p))) if u == prof_uri => Some(*p),
+            _ => None,
+        })
+        .ok_or("the profile didn't validate")?;
+    let app = Audiences(vec![g_state.clone()], vec![carol.did.clone()]);
+    let ctx = Ctx(BTreeSet::new());
+    let pin = profile.pinned_post.clone().ok_or("no pinned post")?;
+    let sees_profile =
+        |v: &str| can_view_profile(Some(v), &prof_uri, &profile, &p_state, &app, &ctx);
+    let sees_pin = |v: &str| {
+        can_view_pinned_post(
+            Some(v),
+            &alice.did,
+            &pin,
+            PinnedState::Hidden(Some(&g_state)),
+            &ctx,
+        )
+    };
+    report.check(
+        "fields: the profile's pinnedPost and labels sync back from the profile space; Bob (in the group) sees the profile and the pinned group post; Carol (admitted as everyone) sees the profile but not the pin",
+        if pin.target.hidden() == Some(&p_uri)
+            && profile.labels == ["!no-unauthenticated"]
+            && sees_profile(&bob.did)
+            && sees_pin(&bob.did)
+            && sees_profile(&carol.did)
+            && !sees_pin(&carol.did)
+        {
+            Ok(format!("pinned {p_uri}"))
+        } else {
+            Err(format!(
+                "pin {:?}; labels {:?}; bob {}/{}; carol {}/{}",
+                pin.target,
+                profile.labels,
+                sees_profile(&bob.did),
+                sees_pin(&bob.did),
+                sees_profile(&carol.did),
+                sees_pin(&carol.did)
+            ))
+        },
+    );
+
+    // Carol publishes a public mod list; Alice subscribes with block from
+    // only-me, where she also keeps a list with facets and labels.
+    let pl = pds
+        .post(
+            "com.atproto.repo.createRecord",
+            &json!({ "repo": carol.did, "collection": "app.bsky.graph.list", "rkey": "3mbaaaaaaah24",
+                "record": { "$type": "app.bsky.graph.list", "purpose": PUBLIC_MODLIST,
+                    "name": "spam", "createdAt": CREATED } }),
+            &carol.auth(),
+        )?
+        .ok("createRecord public list")?
+        .json();
+    let pl_uri = pl["uri"].as_str().unwrap_or_default().to_owned();
+    let me = only_me_space(&alice.did).map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &me,
+        json!({ "$type": "com.atproto.personalspace.policy" }),
+        "createSpace fields only-me",
+    )?;
+    let (lk, sk) = ("3mbaaaaaaah25", "3mbaaaaaaah26");
+    space_put(
+        pds,
+        &alice,
+        &me,
+        LIST,
+        lk,
+        &json!({ "$type": LIST, "purpose": "curate", "name": "artists", "createdAt": CREATED,
+            "description": "#art people", "labels": labels("art"),
+            "descriptionFacets": [{ "index": { "byteStart": 0, "byteEnd": 4 },
+                "features": [{ "$type": "app.bsky.richtext.facet#tag", "tag": "art" }] }] }),
+    )?;
+    space_put(
+        pds,
+        &alice,
+        &me,
+        LIST_SUBSCRIPTION,
+        sk,
+        &json!({ "$type": LIST_SUBSCRIPTION, "action": "block", "createdAt": CREATED,
+            "list": { "uri": pl_uri, "cid": pl["cid"] } }),
+    )?;
+    let m_sync = sync(pds, dir, &me, &alice, None)?;
+    let mut list_ok = false;
+    let mut subs = Vec::new();
+    for (u, v) in umbrae_records(&me, &m_sync) {
+        match v {
+            Ok(Some(Record::List(_))) if u.rkey() == lk => list_ok = true,
+            Ok(Some(Record::ListSubscription(s))) if u.rkey() == sk => subs.push(s),
+            _ => {}
+        }
+    }
+    // The client reads the public list's purpose itself.
+    let fetched = pds
+        .get(
+            "com.atproto.repo.getRecord",
+            &[
+                ("repo", carol.did.as_str()),
+                ("collection", "app.bsky.graph.list"),
+                ("rkey", "3mbaaaaaaah24"),
+            ],
+            &vec![],
+        )?
+        .ok("getRecord public list")?
+        .json();
+    let purpose = fetched["value"]["purpose"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let list_uri = umbrae_lexicons::PublicUri::parse(&pl_uri).ok_or("bad public list URI")?;
+    let action = public_list_action(&alice.did, &list_uri, &purpose, subs.iter());
+    report.check(
+        "fields: a list with descriptionFacets and labels, and a block subscription to Carol's public mod list, sync back from only-me and validate; with the purpose read off the public list, public_list_action gives block",
+        if list_ok
+            && subs.len() == 1
+            && matches!(&subs[0].list.target, Target::Public(p) if *p == list_uri)
+            && action == Some(umbrae_lexicons::ListAction::Block)
+        {
+            Ok(format!("{pl_uri} {purpose}: {action:?}"))
+        } else {
+            Err(format!("list {list_ok}; subs {subs:?}; purpose {purpose}; action {action:?}"))
+        },
+    );
+    Ok(())
+}
+
+/// `putRecord` with an optional `validate`, returning the response.
+fn put_raw(
+    pds: &Pds,
+    who: &Account,
+    space: &SpaceRef,
+    coll: &str,
+    rkey: &str,
+    record: &Value,
+    validate: Option<bool>,
+) -> Result<Resp, String> {
+    let mut body = json!({ "space": space.to_string(), "repo": who.did, "collection": coll,
+        "rkey": rkey, "record": record });
+    if let Some(v) = validate {
+        body["validate"] = json!(v);
+    }
+    pds.post("com.atproto.space.putRecord", &body, &who.auth())
+}
+
+fn show_resp(r: &Resp) -> String {
+    format!("HTTP {} {}", r.status, r.error_name())
+}
+
+/// The hidden block and the hidden status (0.10.4), against a real PDS:
+/// the block space and its native validation, an app's sync of it on the
+/// owner's delegation and `hidden_blocks`; the status's key rule and open
+/// embed union at the PDS, and Umbrae's embed rule on what syncs back;
+/// only-me read by an app on the owner's delegation; and a blocked group
+/// member removed by the owner's client, after which it gets no credential.
+pub(crate) fn blocks(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+) -> Result<(), String> {
+    use umbrae::access::hidden_blocks;
+    use umbrae::profile::{can_view_profile, can_view_status};
+    use umbrae::space::{blocks_space, only_me_policy, only_me_space, profile_space};
+    use umbrae_lexicons::{AUDIENCE_EVERYONE, BSKY_BLOCK, BSKY_STATUS, FOLLOW, STATUS_LIVE};
+
+    let client_dir = std::env::var("CLIENT_DIR").unwrap_or_else(|_| "/client".into());
+    let app = crate::labeler_flow::Client::publish(&client_dir, "blocks-app")?;
+    let alice = crate::create_account(pds, "bkalice")?;
+    let bob = crate::create_account(pds, "bkbob")?;
+    let carol = crate::create_account(pds, "bkcarol")?;
+    let refused_sync = |space: &SpaceRef, via: &Account| -> Result<Resp, String> {
+        let token = delegation(pds, &space.to_string(), via)?;
+        authorize_with(pds, &space.to_string(), Some(&token))
+    };
+    let records_of = |space: &SpaceRef, s: &Synced| -> Vec<(SpaceRecordUri, BTreeMap<String, D>)> {
+        s.repos
+            .iter()
+            .flat_map(|(did, rs)| {
+                rs.iter().filter_map(move |r| {
+                    space
+                        .record(did, &r.collection, &r.rkey)
+                        .ok()
+                        .map(|u| (u, r.value.clone()))
+                })
+            })
+            .collect()
+    };
+
+    // The block space: a personalspace at skey blocks.
+    let blocks = blocks_space(&alice.did).map_err(|e| e.to_string())?;
+    let personal = json!({ "$type": "com.atproto.personalspace.policy" });
+    let c = pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": blocks.skey(), "policy": personal }),
+        &alice.auth(),
+    )?;
+    let got = pds
+        .get(
+            "com.atproto.space.getSpace",
+            &[("space", &blocks.to_string())],
+            &alice.auth(),
+        )?
+        .json();
+    let stored = map(&got["policy"]).and_then(|m| Policy::from_map(&m).map_err(|e| e.to_string()));
+    report.check(
+        "blocks: the block space (skey blocks) is created with the personalspace policy, and the stored policy passes check_policy",
+        match &stored {
+            Ok(p) if c.status == 200 && *p == only_me_policy() && check_policy(&blocks, p).is_ok() => {
+                Ok(blocks.to_string())
+            }
+            other => Err(format!("{} {other:?}", show_resp(&c))),
+        },
+    );
+
+    // Native validation at the PDS, and Umbrae's on what syncs back.
+    let good = json!({ "$type": BSKY_BLOCK, "subject": bob.did, "createdAt": CREATED });
+    let bad = json!({ "$type": BSKY_BLOCK, "subject": "not-a-did", "createdAt": CREATED });
+    let w_ok = put_raw(
+        pds,
+        &alice,
+        &blocks,
+        BSKY_BLOCK,
+        "3mbaaaaaaak22",
+        &good,
+        None,
+    )?;
+    let w_bad = put_raw(
+        pds,
+        &alice,
+        &blocks,
+        BSKY_BLOCK,
+        "3mbaaaaaaak23",
+        &bad,
+        None,
+    )?;
+    let no_created = json!({ "$type": BSKY_BLOCK, "subject": bob.did });
+    let w_nc = put_raw(
+        pds,
+        &alice,
+        &blocks,
+        BSKY_BLOCK,
+        "3mbaaaaaaak24",
+        &no_created,
+        None,
+    )?;
+    let w_off = put_raw(
+        pds,
+        &alice,
+        &blocks,
+        BSKY_BLOCK,
+        "3mbaaaaaaak25",
+        &bad,
+        Some(false),
+    )?;
+    let own = json!({ "$type": BSKY_BLOCK, "subject": alice.did, "createdAt": CREATED });
+    let w_own = put_raw(
+        pds,
+        &alice,
+        &blocks,
+        BSKY_BLOCK,
+        "3mbaaaaaaak26",
+        &own,
+        None,
+    )?;
+    let synced = sync(pds, dir, &blocks, &alice, Some(&app.attest(&alice.did)))?;
+    let recs = records_of(&blocks, &synced);
+    let mut verdicts: Vec<(String, bool)> = recs
+        .iter()
+        .map(|(u, v)| {
+            (
+                u.rkey().to_owned(),
+                matches!(validate_record(u, v), Ok(Some(Record::Block(_)))),
+            )
+        })
+        .collect();
+    verdicts.sort();
+    report.check(
+        "blocks: the PDS's native validation takes a good block and refuses a non-DID subject and a missing createdAt; validate:false and the owner as subject get through, and Umbrae's validation refuses both on sync",
+        if w_ok.status == 200
+            && w_bad.status != 200
+            && w_nc.status != 200
+            && w_off.status == 200
+            && w_own.status == 200
+            && verdicts
+                == [
+                    ("3mbaaaaaaak22".to_owned(), true),
+                    ("3mbaaaaaaak25".to_owned(), false),
+                    ("3mbaaaaaaak26".to_owned(), false),
+                ]
+        {
+            Ok(format!("bad {}; no createdAt {}", show_resp(&w_bad), show_resp(&w_nc)))
+        } else {
+            Err(format!(
+                "ok {}; bad {}; nc {}; off {}; own {}; synced {verdicts:?}",
+                show_resp(&w_ok),
+                show_resp(&w_bad),
+                show_resp(&w_nc),
+                show_resp(&w_off),
+                show_resp(&w_own)
+            ))
+        },
+    );
+    let hidden = hidden_blocks(&blocks, recs.iter().map(|(u, v)| (u, v)));
+    let bob_try = refused_sync(&blocks, &bob)?;
+    report.check(
+        "blocks: an app holding Alice's delegation, with its own attestation, syncs the block space and hidden_blocks gives Bob alone; Bob's own delegation is refused as SpaceNotFound",
+        match expect_refusal(&bob_try, Some("SpaceNotFound")) {
+            Ok(r) if hidden == BTreeSet::from([bob.did.clone()]) => Ok(format!("bob {r}")),
+            other => Err(format!("hidden {hidden:?}; bob {other:?}")),
+        },
+    );
+
+    // The status, in the profile space beside the profile.
+    let prof = profile_space(&alice.did).map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &prof,
+        group_policy_json(),
+        "createSpace blocks profile",
+    )?;
+    space_put(
+        pds,
+        &alice,
+        &prof,
+        PROFILE,
+        SELF_RKEY,
+        &json!({ "$type": PROFILE, "displayName": "Alice", "createdAt": CREATED,
+            "audiences": [{ "$type": AUDIENCE_EVERYONE }] }),
+    )?;
+    let external = json!({ "$type": "app.bsky.embed.external",
+        "external": { "uri": "https://example.com/live", "title": "live", "description": "" } });
+    let st = json!({ "$type": BSKY_STATUS, "status": STATUS_LIVE, "embed": external,
+        "durationMinutes": 60, "createdAt": CREATED });
+    let mut st_img = st.clone();
+    st_img["embed"] = json!({ "$type": "app.bsky.embed.images", "images": [] });
+    let s_img = put_raw(pds, &alice, &prof, BSKY_STATUS, SELF_RKEY, &st_img, None)?;
+    let img_synced = sync(pds, dir, &prof, &alice, Some(&app.attest(&alice.did)))?;
+    let status_uri = prof
+        .record(&alice.did, BSKY_STATUS, SELF_RKEY)
+        .map_err(|e| e.to_string())?;
+    let img_verdict = records_of(&prof, &img_synced)
+        .iter()
+        .find(|(u, _)| *u == status_uri)
+        .map(|(u, v)| validate_record(u, v).map(|_| ()).map_err(|e| e.to_string()));
+    let s_tid = put_raw(pds, &alice, &prof, BSKY_STATUS, "3mbaaaaaaak27", &st, None)?;
+    let s_ok = put_raw(pds, &alice, &prof, BSKY_STATUS, SELF_RKEY, &st, None)?;
+    let p_sync = sync(pds, dir, &prof, &alice, Some(&app.attest(&alice.did)))?;
+    let p_state = state_of(&prof, &p_sync);
+    let p_recs = records_of(&prof, &p_sync);
+    let prof_uri = prof
+        .record(&alice.did, PROFILE, SELF_RKEY)
+        .map_err(|e| e.to_string())?;
+    let profile = p_recs
+        .iter()
+        .find_map(|(u, v)| match validate_record(u, v) {
+            Ok(Some(Record::Profile(p))) if *u == prof_uri => Some(*p),
+            _ => None,
+        });
+    let status = p_recs
+        .iter()
+        .find_map(|(u, v)| match validate_record(u, v) {
+            Ok(Some(Record::Status(s))) if *u == status_uri => Some(*s),
+            _ => None,
+        });
+    let everyone = Audiences(vec![], vec![carol.did.clone()]);
+    let ctx = Ctx(BTreeSet::new());
+    let shows = |v: &str, now: &str| match (&profile, &status) {
+        (Some(p), Some(s)) => can_view_status(
+            Some(v),
+            &status_uri,
+            s,
+            &prof_uri,
+            p,
+            &p_state,
+            &everyone,
+            &ctx,
+            now,
+            240,
+        ),
+        _ => false,
+    };
+    report.check(
+        "blocks: a status in the profile space: the PDS takes an images embed (the union is open) and refuses a TID key; Umbrae refuses the images embed on sync; the external one at self validates and shows to an admitted viewer during its hour, and not after",
+        if s_img.status == 200
+            && matches!(&img_verdict, Some(Err(e)) if e.contains("external only"))
+            && s_tid.status != 200
+            && s_ok.status == 200
+            && profile.as_ref().is_some_and(|p| can_view_profile(Some(&carol.did), &prof_uri, p, &p_state, &everyone, &ctx))
+            && shows(&carol.did, "2026-11-13T10:30:00Z")
+            && !shows(&carol.did, "2026-11-13T11:00:00Z")
+            && !shows(&bob.did, "2026-11-13T10:30:00Z")
+        {
+            Ok(format!("TID key {}", show_resp(&s_tid)))
+        } else {
+            Err(format!(
+                "images {} -> {img_verdict:?}; tid {}; ok {}; status {status:?}",
+                show_resp(&s_img),
+                show_resp(&s_tid),
+                show_resp(&s_ok)
+            ))
+        },
+    );
+
+    // Only-me, read by an app on the owner's delegation.
+    let me = only_me_space(&alice.did).map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &me,
+        json!({ "$type": "com.atproto.personalspace.policy" }),
+        "createSpace blocks only-me",
+    )?;
+    let f = json!({ "$type": FOLLOW, "subject": bob.did, "createdAt": CREATED });
+    space_put(pds, &alice, &me, FOLLOW, "3mbaaaaaaak28", &f)?;
+    let m_sync = sync(pds, dir, &me, &alice, Some(&app.attest(&alice.did)))?;
+    let held = m_sync.repos.get(&alice.did).is_some_and(|rs| {
+        rs.iter()
+            .any(|r| r.collection == FOLLOW && r.rkey == "3mbaaaaaaak28")
+    });
+    let bob_me = refused_sync(&me, &bob)?;
+    report.check(
+        "blocks: an app holding Alice's only-me delegation, with its attestation, reads her only-me; Bob's own delegation is refused",
+        match expect_refusal(&bob_me, Some("SpaceNotFound")) {
+            Ok(r) if held => Ok(format!("held; bob {r}")),
+            other => Err(format!("held {held}; bob {other:?}")),
+        },
+    );
+
+    // A blocked group member: the owner's client removes Bob, who can then
+    // get no credential for the group.
+    let group = group_space(&alice.did, "3mbbbbbbbbbk2").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &group,
+        group_policy_json(),
+        "createSpace blocks group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": group.to_string(), "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers blocks group")?;
+    let before = refused_sync(&group, &bob)?;
+    for blocked in &hidden {
+        pds.post(
+            "com.atproto.memberspace.removeMembers",
+            &json!({ "space": group.to_string(), "dids": [blocked] }),
+            &alice.auth(),
+        )?
+        .ok("removeMembers blocked")?;
+    }
+    let after = refused_sync(&group, &bob)?;
+    let g_state = state_of(&group, &sync(pds, dir, &group, &alice, None)?);
+    report.check(
+        "blocks: Bob gets a credential for Alice's group; once her client removes the accounts she blocks, his delegation is refused and he's off the published member list",
+        match expect_refusal(&after, Some("SpaceNotFound")) {
+            Ok(r) if before.status == 200 && g_state.members.get(&bob.did).is_none() => {
+                Ok(format!("before HTTP 200; after {r}"))
+            }
+            other => Err(format!("before {}; after {other:?}; members {:?}", show_resp(&before), g_state.members)),
+        },
+    );
+    Ok(())
+}
+
+/// Hidden verification (0.10.5): the native record in a group, by its
+/// authority, checked by the PDS's native validation on write, and synced
+/// back and validated for a member; a member's own verification in the
+/// group, which the PDS takes, refused by Umbrae.
+pub(crate) fn vouches(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+) -> Result<(), String> {
+    use umbrae_lexicons::BSKY_VERIFICATION;
+    let alice = crate::create_account(pds, "vfalice")?;
+    let bob = crate::create_account(pds, "vfbob")?;
+    let carol = crate::create_account(pds, "vfcarol")?;
+    let group = group_space(&alice.did, "3mbbbbbbbbbv2").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &group,
+        group_policy_json(),
+        "createSpace vouches group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": group.to_string(), "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers vouches")?;
+    let v = |subject: &str, handle: &str| {
+        json!({ "$type": BSKY_VERIFICATION, "subject": subject, "handle": handle,
+            "displayName": "Carol", "createdAt": CREATED })
+    };
+    let (ak, bad_k, bk) = ("3mbaaaaaaav22", "3mbaaaaaaav23", "3mbaaaaaaav24");
+    let w_ok = put_raw(
+        pds,
+        &alice,
+        &group,
+        BSKY_VERIFICATION,
+        ak,
+        &v(&carol.did, "vfcarol.test"),
+        None,
+    )?;
+    let w_bad = put_raw(
+        pds,
+        &alice,
+        &group,
+        BSKY_VERIFICATION,
+        bad_k,
+        &v(&carol.did, "not a handle"),
+        None,
+    )?;
+    let w_bob = put_raw(
+        pds,
+        &bob,
+        &group,
+        BSKY_VERIFICATION,
+        bk,
+        &v(&carol.did, "vfcarol.test"),
+        None,
+    )?;
+    let synced = sync(pds, dir, &group, &bob, None)?;
+    let state = state_of(&group, &synced);
+    let ctx = Ctx(BTreeSet::new());
+    let a_uri = group
+        .record(&alice.did, BSKY_VERIFICATION, ak)
+        .map_err(|e| e.to_string())?;
+    let mut alices = None;
+    let mut refused = Vec::new();
+    for (u, r) in umbrae_records(&group, &synced) {
+        match r {
+            Ok(Some(Record::Verification(x))) if u == a_uri => alices = Some(*x),
+            Err(e) if u.author() == bob.did => refused.push(e),
+            other => refused.push(format!("unexpected {u}: {other:?}")),
+        }
+    }
+    report.check(
+        "vouches: Alice's native verification of Carol in her group passes the PDS's validation and syncs back valid for Bob, who may see it while Carol, outside, may not; a bad handle is refused by the PDS; Bob's own verification in the group, which the PDS takes, is refused by Umbrae",
+        match &alices {
+            Some(x)
+                if w_ok.status == 200
+                    && w_bad.status != 200
+                    && w_bob.status == 200
+                    && x.subject == carol.did
+                    && x.handle == "vfcarol.test"
+                    && can_view_record(Some(&bob.did), &a_uri, &state, &ctx)
+                    && !can_view_record(Some(&carol.did), &a_uri, &state, &ctx)
+                    && refused.len() == 1
+                    && refused[0].contains("by the authority") =>
+            {
+                Ok(format!("bad handle {}", show_resp(&w_bad)))
+            }
+            other => Err(format!(
+                "{other:?}; ok {}; bad {}; bob {}; refused {refused:?}",
+                show_resp(&w_ok),
+                show_resp(&w_bad),
+                show_resp(&w_bob)
+            )),
+        },
+    );
+    Ok(())
+}
+
+/// Starter packs, reference lists, opt-outs and `via` on follow (0.10.6):
+/// Alice's pack in her group names a reference list of Bob and Dave and a
+/// generator; Bob opts out; Dave's sync validates every record, and the
+/// pack shows Dave alone. Bob follows Dave from the pack in hidden mode,
+/// with `via` naming it; a public follow carrying that `via` is one the
+/// leak check refuses.
+pub(crate) fn packs(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+) -> Result<(), String> {
+    use umbrae::list::starterpack_accounts;
+    use umbrae::space::only_me_space;
+    use umbrae_lexicons::{FEED_GENERATOR, FOLLOW, LIST_OPT_OUT, STARTERPACK};
+    let alice = crate::create_account(pds, "spalice")?;
+    let bob = crate::create_account(pds, "spbob")?;
+    let dave = crate::create_account(pds, "spdave")?;
+    let group = group_space(&alice.did, "3mbbbbbbbbbp2").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &alice,
+        &group,
+        group_policy_json(),
+        "createSpace packs group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": group.to_string(), "members": [
+            { "did": bob.did, "read": true, "write": true },
+            { "did": dave.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers packs")?;
+    let (lk, gk, pk, ok_k) = (
+        "3mbaaaaaaap22",
+        "3mbaaaaaaap23",
+        "3mbaaaaaaap24",
+        "3mbaaaaaaap25",
+    );
+    let l_cid = space_put(
+        pds,
+        &alice,
+        &group,
+        LIST,
+        lk,
+        &json!({ "$type": LIST, "purpose": "reference", "name": "artists", "createdAt": CREATED }),
+    )?;
+    for (k, who) in [("3mbaaaaaaap26", &bob), ("3mbaaaaaaap27", &dave)] {
+        space_put(
+            pds,
+            &alice,
+            &group,
+            LISTITEM,
+            k,
+            &json!({ "$type": LISTITEM, "subject": who.did, "list": lk, "createdAt": CREATED }),
+        )?;
+    }
+    let g_uri = group
+        .record(&alice.did, FEED_GENERATOR, gk)
+        .map_err(|e| e.to_string())?;
+    let g_cid = space_put(
+        pds,
+        &alice,
+        &group,
+        FEED_GENERATOR,
+        gk,
+        &json!({ "$type": FEED_GENERATOR, "service": "did:web:feeds.example#umbrae_feed",
+            "displayName": "Art", "createdAt": CREATED }),
+    )?;
+    let p_uri = group
+        .record(&alice.did, STARTERPACK, pk)
+        .map_err(|e| e.to_string())?;
+    let p_cid = space_put(
+        pds,
+        &alice,
+        &group,
+        STARTERPACK,
+        pk,
+        &json!({ "$type": STARTERPACK, "name": "Artists", "list": lk, "createdAt": CREATED,
+            "feeds": [{ "uri": g_uri.to_string(), "cid": g_cid }] }),
+    )?;
+    let l_uri = group
+        .record(&alice.did, LIST, lk)
+        .map_err(|e| e.to_string())?;
+    space_put(
+        pds,
+        &bob,
+        &group,
+        LIST_OPT_OUT,
+        ok_k,
+        &json!({ "$type": LIST_OPT_OUT, "subject": { "uri": l_uri.to_string(), "cid": l_cid }, "createdAt": CREATED }),
+    )?;
+
+    let synced = sync(pds, dir, &group, &dave, None)?;
+    let state = state_of(&group, &synced);
+    let ctx = Ctx(BTreeSet::new());
+    let (mut list, mut pack, mut items, mut opts, mut bad) =
+        (None, None, Vec::new(), Vec::new(), Vec::new());
+    for (u, r) in umbrae_records(&group, &synced) {
+        match r {
+            Ok(Some(Record::List(l))) if u == l_uri => list = Some(l),
+            Ok(Some(Record::Starterpack(p))) if u == p_uri => pack = Some(*p),
+            Ok(Some(Record::ListItem(i))) => items.push(i),
+            Ok(Some(Record::ListOptOut(o))) => opts.push((u, o)),
+            Ok(Some(Record::FeedGenerator(_))) => {}
+            other => bad.push(format!("{u}: {other:?}")),
+        }
+    }
+    let shown = match (&list, &pack) {
+        (Some(l), Some(p)) => starterpack_accounts(
+            Some(&dave.did),
+            &p_uri,
+            p,
+            &l_uri,
+            l,
+            items.iter(),
+            opts.iter().map(|(u, o)| (u, o)),
+            |v: &str| can_view_record(Some(v), &l_uri, &state, &ctx),
+        ),
+        _ => None,
+    };
+    report.check(
+        "packs: Alice's starter pack, reference list, items and generator, and Bob's opt-out, written to her group, sync back valid for Dave; the pack shows Dave and leaves out Bob, who opted out",
+        if bad.is_empty() && shown.as_deref() == Some(&[dave.did.clone()][..]) {
+            Ok(format!("{} items, {} opt-out", items.len(), opts.len()))
+        } else {
+            Err(format!("shown {shown:?}; unexpected {bad:?}"))
+        },
+    );
+
+    // Bob follows Dave from the pack, in hidden mode.
+    let me = only_me_space(&bob.did).map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        &bob,
+        &me,
+        json!({ "$type": "com.atproto.personalspace.policy" }),
+        "createSpace packs only-me",
+    )?;
+    let via = json!({ "uri": p_uri.to_string(), "cid": p_cid });
+    space_put(
+        pds,
+        &bob,
+        &me,
+        FOLLOW,
+        "3mbaaaaaaap2a",
+        &json!({ "$type": FOLLOW, "subject": dave.did, "via": via, "createdAt": CREATED }),
+    )?;
+    let m_sync = sync(pds, dir, &me, &bob, None)?;
+    let verdicts: Vec<String> = umbrae_records(&me, &m_sync)
+        .iter()
+        .map(|(u, r)| format!("{} {}: {r:?}", u.collection(), u.rkey()))
+        .collect();
+    let follow_ok = umbrae_records(&me, &m_sync).iter().any(|(u, r)| {
+        u.rkey() == "3mbaaaaaaap2a"
+            && matches!(r, Ok(Some(Record::Follow(f))) if f.subject == dave.did)
+    });
+    let public = json!({ "$type": "app.bsky.graph.follow", "subject": dave.did, "via": via, "createdAt": CREATED });
+    let leaks = leaks_hidden(&lexjson::to_drisl(&public)?);
+    let clean =
+        json!({ "$type": "app.bsky.graph.follow", "subject": dave.did, "createdAt": CREATED });
+    report.check(
+        "packs: Bob's hidden follow of Dave with via naming the pack syncs back valid from his only-me; a public follow carrying the same via fails the leak check, and one without it passes",
+        if follow_ok && leaks && !leaks_hidden(&lexjson::to_drisl(&clean)?) {
+            Ok("hidden follow with via; public via refused".into())
+        } else {
+            Err(format!("follow {follow_ok}; leaks {leaks}; synced {verdicts:?}"))
+        },
+    );
+    Ok(())
+}

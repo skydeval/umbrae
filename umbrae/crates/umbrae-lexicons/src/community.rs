@@ -12,19 +12,21 @@
 //!   names who may send posts to it; posts in any member's space for the
 //!   same community name it in `feeds`.
 //! - `tools.umbrae.listSubscription`: in the subscriber's own only-me
-//!   space, naming a `tools.umbrae.list` in any Umbrae space or a list
-//!   space's `self`, with the `action` a mod list applies with.
+//!   space, naming a `tools.umbrae.list` in any Umbrae space, a list
+//!   space's `self` or a public `app.bsky.graph.list`, with the `action` a
+//!   mod list applies with.
 
 use crate::labeler::{blob, BlobRef};
 use crate::list::{is_shared_list, list_action, ListAction};
 use crate::validate::{
-    datetime, mentions_space_uri, string, strong_ref, Invalid, StrongRef, Target,
+    datetime, facets, is_audience_space, mentions_space_uri, self_labels, string, strong_ref,
+    Invalid, StrongRef, Target,
 };
-use crate::{LIST, SELF_RKEY, SPACE_TYPE};
+use crate::{BSKY_LIST, LIST, SELF_RKEY, SPACE_TYPE};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use umbrae_core::drisl::Value;
-use umbrae_core::uri::{is_valid_did, SpaceRecordUri};
+use umbrae_core::uri::{is_valid_did, is_valid_tid, SpaceRecordUri};
 
 type Map = BTreeMap<String, Value>;
 
@@ -162,12 +164,71 @@ pub struct Feed {
     pub created_at: String,
 }
 
-/// A subscription to a hidden list, the owner's own included.
+/// A hidden feed generator: by an audience space's authority, naming the
+/// service that answers `tools.umbrae.feed.getFeedSkeleton` for it. Which
+/// service may answer depends on the space; validation sees only the key,
+/// so readers check it with `umbrae::community::generator_service_ok`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FeedGenerator {
+    /// A `did#serviceId` service ref.
+    pub service: String,
+    pub display_name: String,
+    pub description: Option<String>,
+    pub avatar: Option<BlobRef>,
+    pub content_mode: Option<String>,
+    /// Self-label values.
+    pub labels: Vec<String>,
+    pub created_at: String,
+}
+
+pub(crate) fn feed_generator(m: &Map, uri: &SpaceRecordUri) -> Result<FeedGenerator, Invalid> {
+    let space = uri.space();
+    if !is_audience_space(space) || uri.author() != space.authority() {
+        return Err(Invalid(
+            "a feed generator is by the authority of a group, followers, community or everyone space",
+        ));
+    }
+    if !is_valid_tid(uri.rkey()) {
+        return Err(Invalid("record key must be a TID"));
+    }
+    if mentions_space_uri(&Value::Map(m.clone())) {
+        return Err(Invalid("a feed generator names no hidden record"));
+    }
+    let service = match m.get("service") {
+        Some(Value::Text(s)) if is_service_ref(s) => s.clone(),
+        _ => {
+            return Err(Invalid(
+                "a feed generator's service is a did#serviceId reference",
+            ))
+        }
+    };
+    facets(m.get("descriptionFacets"))?;
+    let content_mode = match m.get("contentMode") {
+        None => None,
+        Some(Value::Text(t)) => Some(t.clone()),
+        Some(_) => return Err(Invalid("contentMode must be a string")),
+    };
+    Ok(FeedGenerator {
+        service,
+        display_name: string(m, "displayName", 1, 240, 24)?
+            .ok_or(Invalid("a feed generator needs a displayName"))?,
+        description: string(m, "description", 0, 3000, 300)?,
+        avatar: blob(m.get("avatar"))?,
+        content_mode,
+        labels: self_labels(m.get("labels"))?,
+        created_at: datetime(m, "createdAt")?,
+    })
+}
+
+/// A subscription to a list, the owner's own included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ListSubscription {
-    /// A `tools.umbrae.list` in a `tools.umbrae.space` space, or a list
-    /// space's `self` record. Matched by URI; the CID is ignored.
+    /// A `tools.umbrae.list` in a `tools.umbrae.space` space, a list
+    /// space's `self` record, or a public `app.bsky.graph.list`
+    /// (`Target::Public`; `umbrae::list::public_list_action` resolves it).
+    /// Matched by URI; the CID is ignored.
     pub list: StrongRef,
     /// How a mod list applies. A mod list with none applies nothing; a
     /// legacy list applies its default. Ignored for a curate list.
@@ -222,9 +283,10 @@ pub(crate) fn list_subscription(
     match &list.target {
         Target::Hidden(u) if u.space().space_type() == SPACE_TYPE && u.collection() == LIST => {}
         Target::Hidden(u) if is_shared_list(u) => {}
+        Target::Public(p) if p.collection == BSKY_LIST => {}
         _ => {
             return Err(Invalid(
-                "a list subscription names a tools.umbrae.list in an Umbrae space, or a list space's self",
+                "a list subscription names a tools.umbrae.list in an Umbrae space, a list space's self, or a public app.bsky.graph.list",
             ))
         }
     }
@@ -430,6 +492,113 @@ mod tests {
         let mut leak = sub.clone();
         leak.insert("note".into(), t(&list.to_string()));
         assert!(validate_record(&uri, &leak).is_err());
+    }
+
+    #[test]
+    fn feed_generators_by_the_authority_of_an_audience_space() {
+        let g = map(&[
+            ("$type", t(crate::FEED_GENERATOR)),
+            ("service", t(APP)),
+            ("displayName", t("Art picks")),
+            (
+                "contentMode",
+                t("app.bsky.feed.defs#contentModeUnspecified"),
+            ),
+            ("createdAt", t(NOW)),
+        ]);
+        for skey in [
+            GROUP,
+            crate::FOLLOWERS_SKEY,
+            skey("art").as_str(),
+            EVERYONE_SKEY,
+        ] {
+            assert!(
+                matches!(
+                    validate_record(&at(ALICE, skey, ALICE, crate::FEED_GENERATOR, RKEY), &g),
+                    Ok(Some(Record::FeedGenerator(x))) if x.service == APP && x.display_name == "Art picks"
+                ),
+                "{skey}"
+            );
+        }
+        for uri in [
+            at(ALICE, SELF_RKEY, ALICE, crate::FEED_GENERATOR, RKEY),
+            at(
+                ALICE,
+                crate::PROFILE_SKEY,
+                ALICE,
+                crate::FEED_GENERATOR,
+                RKEY,
+            ),
+            at(
+                ALICE,
+                crate::BLOCKS_SKEY,
+                ALICE,
+                crate::FEED_GENERATOR,
+                RKEY,
+            ),
+            at(ALICE, GROUP, BOB, crate::FEED_GENERATOR, RKEY),
+            at(ALICE, GROUP, ALICE, crate::FEED_GENERATOR, "self"),
+        ] {
+            assert!(validate_record(&uri, &g).is_err(), "{uri}");
+        }
+        let at_g = at(ALICE, GROUP, ALICE, crate::FEED_GENERATOR, RKEY);
+        for (k, v) in [
+            ("service", Some(t("did:web:app.example"))),
+            ("service", Some(t("https://app.example"))),
+            ("service", None),
+            ("displayName", Some(t(""))),
+            ("displayName", Some(t(&"a".repeat(25)))),
+            ("displayName", None),
+            ("descriptionFacets", Some(t("x"))),
+            ("contentMode", Some(Value::Integer(1))),
+            (
+                "description",
+                Some(t(&at(ALICE, GROUP, ALICE, POST, RKEY).to_string())),
+            ),
+            ("createdAt", None),
+        ] {
+            let mut bad = g.clone();
+            match v {
+                Some(x) => bad.insert(k.into(), x),
+                None => bad.remove(k),
+            };
+            assert!(validate_record(&at_g, &bad).is_err(), "{k}");
+        }
+    }
+
+    #[test]
+    fn subscriptions_to_public_lists() {
+        let uri = at(BOB, SELF_RKEY, BOB, LIST_SUBSCRIPTION, RKEY2);
+        let sub = |list: &str| {
+            map(&[
+                ("$type", t(LIST_SUBSCRIPTION)),
+                (
+                    "list",
+                    Value::Map(map(&[
+                        ("uri", t(list)),
+                        ("cid", t(&Cid::for_drisl(b"x").to_string())),
+                    ])),
+                ),
+                ("action", t("block")),
+                ("createdAt", t(NOW)),
+            ])
+        };
+        let public = format!("at://{ALICE}/app.bsky.graph.list/{RKEY}");
+        match validate_record(&uri, &sub(&public)) {
+            Ok(Some(Record::ListSubscription(s))) => {
+                assert!(matches!(&s.list.target, Target::Public(p) if p.to_string() == public));
+                assert_eq!(s.action, Some(ListAction::Block));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Only a public list: not a post, a listitem or a malformed URI.
+        for bad in [
+            format!("at://{ALICE}/app.bsky.feed.post/{RKEY}"),
+            format!("at://{ALICE}/app.bsky.graph.listitem/{RKEY}"),
+            "at://not-a-did/app.bsky.graph.list/x".to_owned(),
+        ] {
+            assert!(validate_record(&uri, &sub(&bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -31,6 +31,30 @@
 //!
 //! A reader can't tell unreadable from missing: callers omit denied records
 //! from lists and answer not-found for a single fetch.
+//!
+//! **Hidden blocks.** An owner keeps its hidden blocks in its block space
+//! ([`crate::space::blocks_space`]) and hands that space to every app that
+//! gates its hidden content: its serving apps, its private space's app, its
+//! everyone space's managing app, and, through
+//! `tools.umbrae.community.registerBlocks`, each community app it's a member
+//! of. Such an app reads the list with [`hidden_blocks`] and folds it into
+//! its [`ViewContext::blocked`]: the owner and each subject are blocked
+//! either way. Every rule that denies on a block then denies, with no other
+//! change: [`can_view_record`], [`can_view_space`], [`can_view_repost`],
+//! bookmarks, feeds and list subscriptions; the profile, its status and its
+//! pin; and [`crate::private::can_view_private`], so the private app's
+//! `checkAccess` answers no `write`. An everyone space's managing app
+//! answers `checkAccess` with nothing for the blocked account in the
+//! owner's everyone space.
+//!
+//! A hidden block is never broadcast. Where it's the only block between a
+//! viewer and a record's author or authority, the app answers as if the
+//! record isn't there: the unavailable placeholder, `ProfileNotFound` or
+//! `notFound`, never a block notice. With
+//! [`crate::community::referenced_post`], call it with the context that
+//! folds hidden blocks in, and show `Blocked` as `Unavailable` unless the
+//! same call with public blocks alone also answers `Blocked`. Moderation
+//! paths are untouched.
 
 use crate::space::{
     check_community_policy, check_policy, is_community_space, is_managed, is_only_me,
@@ -42,7 +66,10 @@ use umbrae_core::policy::{
 };
 use umbrae_core::uri::is_valid_tid;
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
-use umbrae_lexicons::{CommunityRef, FOLLOWERS_SKEY, PRIVATE_SPACE_TYPE, SPACE_TYPE};
+use umbrae_lexicons::{
+    validate_record, CommunityRef, Record, BLOCKS_SKEY, FOLLOWERS_SKEY, PRIVATE_SPACE_TYPE,
+    SPACE_TYPE,
+};
 
 type Map = BTreeMap<String, Value>;
 
@@ -187,6 +214,28 @@ impl SpaceState {
             _ => none,
         }
     }
+}
+
+/// The accounts `space`'s owner blocks in hidden mode: the subjects of the
+/// owner's valid `app.bsky.graph.block` records in its block space. `space`
+/// must be a block space ([`crate::space::blocks_space`]); records of any
+/// other space, by anyone but the owner, or that fail validation count for
+/// nothing. Fold the result into [`ViewContext::blocked`], both ways.
+pub fn hidden_blocks<'a>(
+    space: &SpaceRef,
+    records: impl IntoIterator<Item = (&'a SpaceRecordUri, &'a Map)>,
+) -> BTreeSet<String> {
+    if space.space_type() != SPACE_TYPE || space.skey() != BLOCKS_SKEY {
+        return BTreeSet::new();
+    }
+    records
+        .into_iter()
+        .filter(|(uri, _)| uri.space() == space && uri.author() == space.authority())
+        .filter_map(|(uri, value)| match validate_record(uri, value) {
+            Ok(Some(Record::Block(b))) => Some(b.subject),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether `viewer` may see the space at all.
@@ -881,6 +930,100 @@ mod tests {
         let other = SpaceState::new(group_space(ALICE, "3mbbbbbbbbbb3").unwrap(), None);
         let elsewhere = other.space.record(BOB, POST, "3mbaaaaaaaaa2").unwrap();
         assert!(!s.is_taken_down(&elsewhere));
+    }
+
+    /// `inner`, with `owner`'s hidden blocks folded in, both ways.
+    struct Folded<'a> {
+        inner: &'a Ctx,
+        owner: &'a str,
+        hidden: &'a BTreeSet<String>,
+    }
+
+    impl ViewContext for Folded<'_> {
+        fn is_active(&self, did: &str) -> Tri {
+            self.inner.is_active(did)
+        }
+        fn blocked(&self, a: &str, b: &str) -> Tri {
+            let hit = |x: &str, y: &str| x == self.owner && self.hidden.contains(y);
+            if hit(a, b) || hit(b, a) {
+                Tri::Yes
+            } else {
+                self.inner.blocked(a, b)
+            }
+        }
+    }
+
+    #[test]
+    fn hidden_blocks_fold_into_blocked_and_deny() {
+        use crate::space::blocks_space;
+        use umbrae_lexicons::BSKY_BLOCK;
+        let t = |s: &str| Value::Text(s.into());
+        let block = |subject: &str| {
+            Map::from([
+                ("$type".to_string(), t(BSKY_BLOCK)),
+                ("subject".to_string(), t(subject)),
+                ("createdAt".to_string(), t("2026-11-28T10:00:00Z")),
+            ])
+        };
+        let space = blocks_space(ALICE).unwrap();
+        let mine = space.record(ALICE, BSKY_BLOCK, "3mbaaaaaaab22").unwrap();
+        let bogus = space.record(ALICE, BSKY_BLOCK, "3mbaaaaaaab23").unwrap();
+        let theirs = space.record(CAROL, BSKY_BLOCK, "3mbaaaaaaab24").unwrap();
+        let elsewhere = only_me_space(ALICE)
+            .unwrap()
+            .record(ALICE, BSKY_BLOCK, "3mbaaaaaaab25")
+            .unwrap();
+        let (b, own, d) = (block(BOB), block(ALICE), block(DAVE));
+        let records = [(&mine, &b), (&bogus, &own), (&theirs, &d), (&elsewhere, &d)];
+        let hidden = hidden_blocks(&space, records);
+        // Only Alice's own valid block, in her block space.
+        assert_eq!(hidden, BTreeSet::from([BOB.to_string()]));
+        assert!(hidden_blocks(&only_me_space(ALICE).unwrap(), records).is_empty());
+
+        // Folded in, Bob is locked out of Alice's group and her posts in
+        // it, and Alice of his; Dave isn't touched.
+        let base = Ctx::default();
+        let ctx = Folded {
+            inner: &base,
+            owner: ALICE,
+            hidden: &hidden,
+        };
+        let g = group();
+        assert!(can_view_space(Some(BOB), &g, &base));
+        assert!(!can_view_space(Some(BOB), &g, &ctx));
+        assert!(!can_view_record(Some(BOB), &post(ALICE), &g, &ctx));
+        assert!(!can_view_record(Some(ALICE), &post(BOB), &g, &ctx));
+        assert!(can_view_record(Some(DAVE), &post(ALICE), &g, &ctx));
+        assert!(!can_write(BOB, &g, &ctx));
+
+        // The private account.
+        struct Approved;
+        impl crate::private::PrivateInputs for Approved {
+            fn approved_follower(&self, _: &str, _: &str) -> Tri {
+                Tri::Yes
+            }
+            fn follows(&self, _: &str, _: &str) -> Tri {
+                Tri::No
+            }
+            fn on_list(&self, _: &umbrae_lexicons::PublicUri, _: &str) -> Tri {
+                Tri::No
+            }
+            fn list_blocked(&self, _: &str, _: &str) -> Tri {
+                Tri::No
+            }
+        }
+        use crate::private::can_view_private;
+        assert!(can_view_private(Some(BOB), ALICE, None, &Approved, &base));
+        assert!(!can_view_private(Some(BOB), ALICE, None, &Approved, &ctx));
+        assert!(can_view_private(Some(DAVE), ALICE, None, &Approved, &ctx));
+
+        // A post Bob refers to shows as unavailable, not as blocked: the
+        // public-blocks-only call doesn't answer Blocked.
+        use crate::community::{referenced_post, ReferencedPost};
+        let shown = referenced_post(Some(BOB), &post(ALICE), Some(&g), &ctx);
+        assert_eq!(shown, ReferencedPost::Blocked);
+        let public_only = referenced_post(Some(BOB), &post(ALICE), Some(&g), &base);
+        assert_eq!(public_only, ReferencedPost::Visible);
     }
 
     #[test]

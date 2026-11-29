@@ -21,6 +21,13 @@
 //! `getProfileBlob`. After every write to the profile space, the owner's
 //! client hands the serving app a fresh delegation so it re-syncs.
 //!
+//! A profile's `pinnedPost` may name a public post, one of the owner's
+//! hidden posts or one of its private posts. A reader shows it only to a
+//! viewer who may see that post ([`can_view_pinned_post`]), and nothing in
+//! its place otherwise. Pinning a post in a group shows the group's key to
+//! every app that reads the profile, as the audience list does; the owner's
+//! client says so.
+//!
 //! A community app gets the profile through
 //! `tools.umbrae.community.registerProfile {key, delegationToken}`, which
 //! the owner's client calls after every write to the profile space, at
@@ -43,7 +50,10 @@ use crate::community::Role;
 use crate::space::{check_policy, followers_space};
 use umbrae_core::cid::Cid;
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
-use umbrae_lexicons::{Audience, CommunityRef, Profile, PROFILE, PROFILE_SKEY, SELF_RKEY};
+use umbrae_lexicons::{
+    Audience, CommunityRef, Profile, Status, StrongRef, Target, BSKY_POST, BSKY_STATUS, POST,
+    PRIVATE_SPACE_TYPE, PROFILE, PROFILE_SKEY, SELF_RKEY, STATUS_LIVE,
+};
 
 /// What a serving app knows about a profile's audiences.
 pub trait AudienceSource {
@@ -132,6 +142,180 @@ pub fn can_view_profile(
         Audience::Private => audiences.private_viewer(owner, viewer),
         _ => false,
     })
+}
+
+/// Whether `viewer` may see the owner's hidden status at `status_uri`:
+/// it's the owner's `app.bsky.actor.status` at `self` in the same profile
+/// space as the profile at `profile_uri`, the viewer may see that profile
+/// ([`can_view_profile`]), its value is one this version knows
+/// ([`umbrae_lexicons::STATUS_LIVE`]), and it's current at `now` (an atproto
+/// datetime): before `createdAt` plus `durationMinutes`, or plus
+/// `default_minutes`, the reader's own limit, without one. With no profile,
+/// it shows to nobody.
+#[allow(clippy::too_many_arguments)]
+pub fn can_view_status(
+    viewer: Option<&str>,
+    status_uri: &SpaceRecordUri,
+    status: &Status,
+    profile_uri: &SpaceRecordUri,
+    profile: &Profile,
+    profile_space: &SpaceState,
+    audiences: &impl AudienceSource,
+    ctx: &impl ViewContext,
+    now: &str,
+    default_minutes: i64,
+) -> bool {
+    let current = match (unix_seconds(&status.created_at), unix_seconds(now)) {
+        (Some(c), Some(n)) => {
+            let minutes = status.duration_minutes.unwrap_or(default_minutes);
+            n < c.saturating_add(minutes.saturating_mul(60))
+        }
+        _ => false,
+    };
+    status_uri.space() == profile_uri.space()
+        && status_uri.author() == profile_uri.author()
+        && status_uri.collection() == BSKY_STATUS
+        && status_uri.rkey() == SELF_RKEY
+        && status.status == STATUS_LIVE
+        && current
+        && can_view_profile(viewer, profile_uri, profile, profile_space, audiences, ctx)
+}
+
+/// Whether `viewer` may fetch blob `cid` of the owner's status: the status
+/// refers to it and shows to them now ([`can_view_status`]).
+/// [`can_view_profile_blob`] covers the profile's own blobs.
+#[allow(clippy::too_many_arguments)]
+pub fn can_view_status_blob(
+    viewer: Option<&str>,
+    cid: &Cid,
+    status_uri: &SpaceRecordUri,
+    status: &Status,
+    profile_uri: &SpaceRecordUri,
+    profile: &Profile,
+    profile_space: &SpaceState,
+    audiences: &impl AudienceSource,
+    ctx: &impl ViewContext,
+    now: &str,
+    default_minutes: i64,
+) -> bool {
+    status.blobs().any(|b| b.cid == *cid)
+        && can_view_status(
+            viewer,
+            status_uri,
+            status,
+            profile_uri,
+            profile,
+            profile_space,
+            audiences,
+            ctx,
+            now,
+            default_minutes,
+        )
+}
+
+/// An atproto datetime as seconds since the Unix epoch, offset applied.
+fn unix_seconds(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| {
+        let part = s.get(r)?;
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse::<i64>().ok())?
+    };
+    let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
+    let (h, mi, sec) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    // Days from the civil date (proleptic Gregorian).
+    let (yy, mm) = if mo <= 2 {
+        (y - 1, mo + 9)
+    } else {
+        (y, mo - 3)
+    };
+    let era = yy.div_euclid(400);
+    let yoe = yy - era * 400;
+    let doy = (153 * mm + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let mut t = days * 86_400 + h * 3600 + mi * 60 + sec;
+    let tail = s
+        .get(19..)?
+        .trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    if tail != "Z" {
+        let sign = match tail.as_bytes().first() {
+            Some(b'+') => 1,
+            Some(b'-') => -1,
+            _ => return None,
+        };
+        if tail.len() != 6 || tail.as_bytes()[3] != b':' {
+            return None;
+        }
+        let oh = tail.get(1..3)?.parse::<i64>().ok()?;
+        let om = tail.get(4..6)?.parse::<i64>().ok()?;
+        t -= sign * (oh * 3600 + om * 60);
+    }
+    Some(t)
+}
+
+/// Where a profile's `pinnedPost` lives, as the reader resolved it.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub enum PinnedState<'a> {
+    /// A public post that isn't one of the owner's moved private posts.
+    Public,
+    /// The owner's `tools.umbrae.post` in one of its spaces, with that
+    /// space's state, `None` when the reader doesn't hold it.
+    Hidden(Option<&'a SpaceState>),
+    /// The owner's post in its private space, named by either form:
+    /// whether the viewer passes the owner's rules now
+    /// ([`crate::private::can_view_private`]).
+    Private { viewer_passes: bool },
+}
+
+/// Whether `viewer`, who may see `owner`'s profile ([`can_view_profile`]),
+/// may also see its pinned post. A reader shows the pin only then, and
+/// nothing in its place otherwise, so a pin never reveals a post to someone
+/// who can't see it.
+pub fn can_view_pinned_post(
+    viewer: Option<&str>,
+    owner: &str,
+    pinned: &StrongRef,
+    state: PinnedState<'_>,
+    ctx: &impl ViewContext,
+) -> bool {
+    let Some(v) = viewer else {
+        return false;
+    };
+    match (&pinned.target, state) {
+        (Target::Public(p), PinnedState::Public) => p.collection == BSKY_POST,
+        (Target::Hidden(u), PinnedState::Hidden(Some(s))) => {
+            u.author() == owner
+                && u.space().authority() == owner
+                && u.collection() == POST
+                && can_view_record(viewer, u, s, ctx)
+        }
+        (target, PinnedState::Private { viewer_passes }) => {
+            let own_private = match target {
+                Target::Public(p) => p.did == owner && p.collection == BSKY_POST,
+                Target::Hidden(u) => {
+                    u.space().space_type() == PRIVATE_SPACE_TYPE
+                        && u.space().skey() == SELF_RKEY
+                        && u.space().authority() == owner
+                        && u.author() == owner
+                        && u.collection() == BSKY_POST
+                }
+            };
+            own_private && (v == owner || viewer_passes)
+        }
+        _ => false,
+    }
 }
 
 /// Whether `viewer` may fetch blob `cid` of the profile: they may see the
@@ -533,6 +717,283 @@ mod tests {
             audience(AUDIENCE_PRIVATE, None),
         ]);
         assert!(validate_record(&uri(), &dup).is_err());
+    }
+
+    fn status_of(extra: &[(&str, Value)]) -> (SpaceRecordUri, Status) {
+        let uri = profile_space(ALICE)
+            .unwrap()
+            .record(ALICE, BSKY_STATUS, SELF_RKEY)
+            .unwrap();
+        let thumb = Value::Map(BTreeMap::from([
+            ("$type".to_string(), t("blob")),
+            ("ref".to_string(), Value::Link(Cid::for_raw(b"thumb"))),
+            ("mimeType".to_string(), t("image/png")),
+            ("size".to_string(), Value::Integer(10)),
+        ]));
+        let mut m = BTreeMap::from([
+            ("$type".to_string(), t(BSKY_STATUS)),
+            ("status".to_string(), t(STATUS_LIVE)),
+            ("createdAt".to_string(), t("2026-11-28T10:00:00.000Z")),
+            (
+                "embed".to_string(),
+                Value::Map(BTreeMap::from([
+                    ("$type".to_string(), t("app.bsky.embed.external")),
+                    (
+                        "external".to_string(),
+                        Value::Map(BTreeMap::from([
+                            ("uri".to_string(), t("https://example.com/live")),
+                            ("title".to_string(), t("live")),
+                            ("description".to_string(), t("")),
+                            ("thumb".to_string(), thumb),
+                        ])),
+                    ),
+                ])),
+            ),
+        ]);
+        m.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
+        match validate_record(&uri, &m) {
+            Ok(Some(Record::Status(s))) => (uri, *s),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_status_shows_exactly_where_the_profile_does_until_it_ends() {
+        let followers = state(followers_space(ALICE).unwrap(), group_policy(None), &[BOB]);
+        let home = state(profile_space(ALICE).unwrap(), group_policy(None), &[]);
+        let p = parse(&record(vec![audience(AUDIENCE_FOLLOWERS, None)]));
+        let src = Source {
+            states: vec![followers],
+            admitted: vec![],
+            communities: vec![],
+        };
+        let (su, s) = status_of(&[("durationMinutes", Value::Integer(60))]);
+        let at = |v: &str, now: &str, s: &Status, ctx: &Ctx| {
+            can_view_status(Some(v), &su, s, &uri(), &p, &home, &src, ctx, now, 240)
+        };
+        let soon = "2026-11-28T10:59:59Z";
+        // A follower sees it while it's current; Carol, outside the
+        // profile's audiences, never; blocks cut, as for the profile.
+        assert!(at(BOB, soon, &s, &OK));
+        assert!(at(ALICE, soon, &s, &OK));
+        assert!(!at(CAROL, soon, &s, &OK));
+        let blocked = Ctx {
+            blocked: vec![(ALICE, BOB)],
+        };
+        assert!(!at(BOB, soon, &s, &blocked));
+        // After its duration it isn't shown; an offset is honored.
+        assert!(!at(BOB, "2026-11-28T11:00:00Z", &s, &OK));
+        assert!(at(BOB, "2026-11-28T12:59:00+02:00", &s, &OK));
+        assert!(!at(BOB, "2026-11-28T13:00:00+02:00", &s, &OK));
+        // Without a duration, the reader's own limit (240 minutes here).
+        let (_, open) = status_of(&[]);
+        assert!(at(BOB, "2026-11-28T13:59:00Z", &open, &OK));
+        assert!(!at(BOB, "2026-11-28T14:00:00Z", &open, &OK));
+        // A value this version doesn't know shows nothing.
+        let (_, odd) = status_of(&[("status", t("app.bsky.actor.status#away"))]);
+        assert!(!at(BOB, soon, &odd, &OK));
+        // A malformed clock shows nothing.
+        assert!(!at(BOB, "soon", &s, &OK));
+        // Its thumb follows it; another CID never.
+        let thumb = Cid::for_raw(b"thumb");
+        let blob = |v: &str, now: &str, cid: &Cid| {
+            can_view_status_blob(
+                Some(v),
+                cid,
+                &su,
+                &s,
+                &uri(),
+                &p,
+                &home,
+                &src,
+                &OK,
+                now,
+                240,
+            )
+        };
+        assert!(blob(BOB, soon, &thumb));
+        assert!(!blob(BOB, "2026-11-28T11:00:00Z", &thumb));
+        assert!(!blob(CAROL, soon, &thumb));
+        assert!(!blob(BOB, soon, &png()));
+        // The profile's own blob check is unchanged: it doesn't serve the
+        // status thumb.
+        assert!(!can_view_profile_blob(
+            Some(BOB),
+            &thumb,
+            &uri(),
+            &p,
+            &home,
+            &src,
+            &OK
+        ));
+        // A status at a key that isn't the profile's own, or no profile
+        // space that passes, shows to nobody.
+        let leaky = state(profile_space(ALICE).unwrap(), group_policy(None), &[BOB]);
+        assert!(!can_view_status(
+            Some(BOB),
+            &su,
+            &s,
+            &uri(),
+            &p,
+            &leaky,
+            &src,
+            &OK,
+            soon,
+            240
+        ));
+        let elsewhere = followers_space(ALICE)
+            .unwrap()
+            .record(ALICE, BSKY_STATUS, SELF_RKEY)
+            .unwrap();
+        assert!(!can_view_status(
+            Some(BOB),
+            &elsewhere,
+            &s,
+            &uri(),
+            &p,
+            &home,
+            &src,
+            &OK,
+            soon,
+            240
+        ));
+    }
+
+    #[test]
+    fn datetimes_to_seconds() {
+        assert_eq!(unix_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix_seconds("2000-03-01T00:00:00.5Z"), Some(951_868_800));
+        assert_eq!(unix_seconds("1970-01-01T01:00:00+01:00"), Some(0));
+        assert_eq!(unix_seconds("1969-12-31T23:00:00-01:00"), Some(0));
+        for bad in [
+            "",
+            "2026-11-28",
+            "2026-11-28T10:00:00",
+            "2026-11-28T10:00:00+0100",
+            "2026-1x-28T10:00:00Z",
+        ] {
+            assert_eq!(unix_seconds(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_pinned_post_shows_only_to_viewers_who_may_see_it() {
+        let group = group_space(ALICE, GROUP).unwrap();
+        let in_group = state(group.clone(), group_policy(None), &[BOB]);
+        let cid = Cid::for_drisl(b"post").to_string();
+        let pin = |uri: String| {
+            let mut m = record(vec![
+                audience(AUDIENCE_GROUP, Some(&group)),
+                audience(AUDIENCE_EVERYONE, None),
+            ]);
+            m.insert(
+                "pinnedPost".into(),
+                Value::Map(BTreeMap::from([
+                    ("uri".to_string(), t(&uri)),
+                    ("cid".to_string(), t(&cid)),
+                ])),
+            );
+            parse(&m)
+        };
+        let home = state(profile_space(ALICE).unwrap(), group_policy(None), &[]);
+        let src = Source {
+            states: vec![in_group.clone()],
+            admitted: vec![CAROL],
+            communities: vec![],
+        };
+        // A post in Alice's group: Bob, a member, sees the pin; Carol, who
+        // sees the profile as everyone, doesn't; nor does anyone when the
+        // reader doesn't hold the group.
+        let hidden = pin(group
+            .record(ALICE, POST, "3mbaaaaaaaaa2")
+            .unwrap()
+            .to_string());
+        let p = hidden.pinned_post.clone().unwrap();
+        assert!(can_view_profile(
+            Some(CAROL),
+            &uri(),
+            &hidden,
+            &home,
+            &src,
+            &OK
+        ));
+        let sees = |v: &str, s: PinnedState<'_>| can_view_pinned_post(Some(v), ALICE, &p, s, &OK);
+        assert!(sees(BOB, PinnedState::Hidden(Some(&in_group))));
+        assert!(sees(ALICE, PinnedState::Hidden(Some(&in_group))));
+        assert!(!sees(CAROL, PinnedState::Hidden(Some(&in_group))));
+        assert!(!sees(BOB, PinnedState::Hidden(None)));
+        // Blocks cut, as for the post itself.
+        let blocked = Ctx {
+            blocked: vec![(ALICE, BOB)],
+        };
+        assert!(!can_view_pinned_post(
+            Some(BOB),
+            ALICE,
+            &p,
+            PinnedState::Hidden(Some(&in_group)),
+            &blocked
+        ));
+        // A state that doesn't match the target shows nothing.
+        assert!(!sees(BOB, PinnedState::Public));
+        assert!(!sees(
+            BOB,
+            PinnedState::Private {
+                viewer_passes: true
+            }
+        ));
+        // A public post: whoever sees the profile.
+        let public = pin(format!("at://{BOB}/app.bsky.feed.post/3mbaaaaaaaaa2"));
+        let pp = public.pinned_post.unwrap();
+        assert!(can_view_pinned_post(
+            Some(CAROL),
+            ALICE,
+            &pp,
+            PinnedState::Public,
+            &OK
+        ));
+        assert!(!can_view_pinned_post(
+            None,
+            ALICE,
+            &pp,
+            PinnedState::Public,
+            &OK
+        ));
+        // Alice's private post, by its at:space URI or its public alias:
+        // the owner, and a viewer who passes her rules.
+        for form in [
+            crate::space::private_space(ALICE)
+                .unwrap()
+                .record(ALICE, BSKY_POST, "3mbaaaaaaaaa2")
+                .unwrap()
+                .to_string(),
+            format!("at://{ALICE}/app.bsky.feed.post/3mbaaaaaaaaa2"),
+        ] {
+            let pv = pin(form.clone()).pinned_post.unwrap();
+            let private = |v: &str, passes: bool| {
+                can_view_pinned_post(
+                    Some(v),
+                    ALICE,
+                    &pv,
+                    PinnedState::Private {
+                        viewer_passes: passes,
+                    },
+                    &OK,
+                )
+            };
+            assert!(private(BOB, true), "{form}");
+            assert!(!private(BOB, false), "{form}");
+            assert!(private(ALICE, false), "{form}");
+        }
+        // Someone else's public post can't stand for Alice's private one.
+        assert!(!can_view_pinned_post(
+            Some(BOB),
+            ALICE,
+            &pp,
+            PinnedState::Private {
+                viewer_passes: true
+            },
+            &OK
+        ));
     }
 
     #[test]

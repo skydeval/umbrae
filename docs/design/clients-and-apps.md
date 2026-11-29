@@ -11,8 +11,14 @@
 | own shared lists | `space:tools.umbrae.listSpace?collection=tools.umbrae.list&collection=tools.umbrae.listitem&manage=create&manage=update&manage=delete` |
 | reading lists the user subscribes to | `space:tools.umbrae.listSpace?authority=*&action=read` |
 | the user's own community spaces (create one, then post, reply, like, repost, feed and gate there) | `space:tools.umbrae.space?collection=tools.umbrae.post&collection=tools.umbrae.like&collection=tools.umbrae.repost&collection=tools.umbrae.feed&collection=tools.umbrae.threadgate&collection=tools.umbrae.postgate&manage=create` |
-| the user's hidden profile (create the profile space, write the record, add a community app to `allowedApps`) | `space:tools.umbrae.space?skey=profile&collection=tools.umbrae.profile&manage=create&manage=update` |
+| the user's hidden profile and its status (create the profile space, write the records, add a community app to `allowedApps`) | `space:tools.umbrae.space?skey=profile&collection=tools.umbrae.profile&collection=app.bsky.actor.status&manage=create&manage=update` |
 | a serving app that fetches the owner's profile delegations itself | `space:tools.umbrae.space?skey=profile&action=read` |
+| verifications, feed generators and starter packs in the user's own groups, followers and everyone spaces, and own community spaces | add `collection=app.bsky.graph.verification&collection=tools.umbrae.feedGenerator&collection=tools.umbrae.starterpack` to the own-spaces and own-community-spaces scopes above |
+| opting out of a reference list in others' groups, followers or everyone spaces | `space:tools.umbrae.space?authority=*&collection=tools.umbrae.listOptOut` |
+| opting out in a community | add `collection=tools.umbrae.listOptOut` to the own-community-spaces scope |
+| the user's block space (create and delete it, block and unblock) | `space:tools.umbrae.space?skey=blocks&collection=app.bsky.graph.block&manage=create&manage=delete` |
+| a serving app that fetches the owner's block delegations itself | `space:tools.umbrae.space?skey=blocks&action=read` |
+| removing a blocked account from the user's groups, followers and list spaces | the existing `manage=update` on those scopes |
 | a private account's own private space (create it, move records in and out, write the rules, approve and remove followers, change serving app) | `space:tools.umbrae.private?collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.feed.like&collection=app.bsky.feed.threadgate&collection=app.bsky.feed.postgate&collection=tools.umbrae.private.rules&collection=tools.umbrae.private.approval&manage=create&manage=update&manage=delete` |
 | replying, liking, reposting and quoting in others' private spaces | `space:tools.umbrae.private?authority=*&collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.feed.like&collection=app.bsky.feed.postgate` |
 | a labeler writing and deleting in-space labels in others' spaces (not yet checked against a PDS) | `space:tools.umbrae.space?authority=*&collection=com.atproto.label.record&action=create&action=delete` |
@@ -86,7 +92,29 @@ A PDS supports spaces if either:
 
 ## Lexicon resolution
 
-A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release.
+A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release. Methods under their own NSID authorities resolve through their own records: `tools.umbrae.community.*` through `_lexicon.community.umbrae.tools`, `tools.umbrae.private.*` through `_lexicon.private.umbrae.tools`, and `tools.umbrae.feed.*` through `_lexicon.feed.umbrae.tools`. Whoever publishes checks that each resolves before tagging.
+
+## Lexicon parity
+
+Every upstream atproto record type has an Umbrae equivalent for hidden data, is a planned gap, or is marked not applicable with a reason. Nothing is left out silently.
+
+- **The map** is `umbrae/crates/umbrae-lexicons/parity.json`. Each upstream record type has an entry:
+  - `covered`, with its Umbrae equivalents: a `tools.umbrae.*` record, or the native record (`"native": true`) in a space type that declares it. Records the PDS writes itself, the published policy and member list, are marked `infrastructure`.
+  - `gap`, with the `plan` that will cover it.
+  - `n/a`, with the `reason`.
+  - `fields`, optional: upstream properties Umbrae leaves out or diverges on, each with why.
+  - `reviewed`: the hash of the upstream definition as last reviewed.
+
+  Third-party record types that the reference PDS happens to bundle are listed under `outOfScope`.
+- **The snapshot** is `umbrae/crates/umbrae-lexicons/upstream/`. It holds every record type of bluesky-social/atproto's and bluesky-social/bsky's `lexicons/`, with every definition each one reaches by `ref` or `union`. It also holds the spaces records that are on neither `main` yet, as generated `.defs.js` files from the reference PDS image, with their imports. `SOURCES.json` says which commit and image each file came from.
+- **The check** is `tests/parity.rs`, part of `scripts/ci.sh`. It never touches the network. It fails when:
+  - an upstream record type has no entry, or an entry names one that's gone;
+  - a record type's hash differs from `reviewed`. The hash covers the record's whole reference closure, in canonical form, so a change to a shared definition such as `app.bsky.richtext.facet` trips every record that reaches it. Line endings, indentation and key order never do;
+  - the snapshot is incomplete, or an entry is malformed;
+  - an equivalent isn't a real Umbrae record, or isn't declared by its space type;
+  - a space type declares a native record the map doesn't list there, or both a native record and its `tools.umbrae.*` twin.
+- **The refresh:** `scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]` runs on the build machine. It sparse-clones both repositories, copies `@atproto/pds/dist/lexicons/` out of the reference image, rewrites the snapshot, and prints the record types added, removed or changed. Copy `upstream/` back, review each change, update `parity.json` (its fields, the Umbrae side and `reviewed`), and commit both together. Run it before every release tag, and whenever upstream announces lexicon changes.
+- **Native or Umbrae's own:** a new equivalent is the native record where Umbrae adds no fields and changes no meaning. An `at:space` URI naming a record in the same audience doesn't count as a change. Otherwise it's a `tools.umbrae.*` record. A space type never accepts both for one concept.
 
 ## Versioning
 

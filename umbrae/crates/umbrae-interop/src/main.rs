@@ -847,7 +847,11 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     community_flow::run(pds, dir, report)?;
     private_flow::run(pds, dir, report)?;
     label_space_flow::run(pds, dir, report)?;
-    umbrae_flow::media(pds, dir, report, &alice, &bob)
+    umbrae_flow::media(pds, dir, report, &alice, &bob)?;
+    umbrae_flow::fields(pds, dir, report)?;
+    umbrae_flow::blocks(pds, dir, report)?;
+    umbrae_flow::vouches(pds, dir, report)?;
+    umbrae_flow::packs(pds, dir, report)
 }
 
 fn expect_refusal(r: &Resp, name: Option<&str>) -> Result<String, String> {
