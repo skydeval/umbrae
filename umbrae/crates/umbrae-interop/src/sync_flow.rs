@@ -643,5 +643,56 @@ pub(crate) fn run(
             )),
         },
     );
+
+    // The PDS never publishes a personalspace policy, so a reader builds
+    // the space's state from no policy record at all. The key implies the
+    // personal policy: the owner sees the space, nobody else does.
+    let held: Vec<_> = changes
+        .iter()
+        .flat_map(|c| match c {
+            RepoChange::Replaced { records, .. } => records.iter().collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .filter(|r| r.uri.author() == alice.did)
+        .collect();
+    let policy_records = held
+        .iter()
+        .filter(|r| r.uri.collection() == umbrae_core::policy::POLICY_RECORD)
+        .count();
+    let state = umbrae::SpaceState::from_authority_records(
+        me.clone(),
+        held.iter()
+            .map(|r| (r.uri.collection(), r.uri.rkey(), &r.value)),
+    );
+    let ctx = umbrae_flow_ctx();
+    report.check(
+        "sync: only-me has no published policy record, and its state still reads as personal: the owner sees it, Bob doesn't",
+        if policy_records == 0
+            && state.policy == Some(umbrae_core::policy::Policy::Personal)
+            && umbrae::access::can_view_space(Some(&alice.did), &state, &ctx)
+            && !umbrae::access::can_view_space(Some(&bob.did), &state, &ctx)
+        {
+            Ok(format!("{} record(s) held, 0 policy records", held.len()))
+        } else {
+            Err(format!(
+                "{policy_records} policy record(s); policy {:?}",
+                state.policy
+            ))
+        },
+    );
     Ok(())
+}
+
+/// Everyone active, no blocks.
+fn umbrae_flow_ctx() -> impl umbrae::ViewContext {
+    struct Open;
+    impl umbrae::ViewContext for Open {
+        fn is_active(&self, _: &str) -> umbrae::Tri {
+            umbrae::Tri::Yes
+        }
+        fn blocked(&self, _: &str, _: &str) -> umbrae::Tri {
+            umbrae::Tri::No
+        }
+    }
+    Open
 }

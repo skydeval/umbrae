@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.9] - 2026-11-29
+
+### Fixed
+- `SpaceState::from_authority_records` gave only-me and block spaces no policy, so `can_view_space` refused even their owner. A personalspace policy has no `publishPolicy`, so hosts never publish it as a `com.atproto.space.policy` record. The reference PDS sets it at `createSpace` and serves it only from `getSpace`. A `tools.umbrae.space` keyed `self` or `blocks` with no policy record now reads as the personal policy, which is the strictest one, and any member records are dropped.
+- Interop now checks that only-me has no published policy record and still reads as personal.
+
 ## [0.10.8] - 2026-11-29
 
 Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as with a public block, and only it learns so: the block stays out of the public repo, and third parties see nothing new. This reverses 0.10.4's rule that a hidden block never shows a notice.
@@ -436,7 +442,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.8...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.9...HEAD
+[0.10.9]: https://github.com/skydeval/umbrae/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/skydeval/umbrae/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/skydeval/umbrae/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6

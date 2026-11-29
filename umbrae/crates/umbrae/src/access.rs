@@ -77,6 +77,12 @@ use umbrae_lexicons::{
 
 type Map = BTreeMap<String, Value>;
 
+/// A `tools.umbrae.space` whose key implies the personalspace policy:
+/// only-me (`self`) and the block space (`blocks`).
+fn personal_by_key(space: &SpaceRef) -> bool {
+    space.space_type() == SPACE_TYPE && (is_only_me(space) || space.skey() == BLOCKS_SKEY)
+}
+
 /// An answer the consumer may not have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tri {
@@ -178,6 +184,15 @@ impl SpaceState {
                     state.members.insert(&record_key_to_did(rkey), a);
                 }
             }
+        }
+        // A personalspace policy has no publishPolicy, so a host never
+        // publishes it (the reference PDS sets it at createSpace and serves
+        // it from getSpace only). For a space whose key implies it, only-me
+        // and the block space, no record means the personal policy: the
+        // strictest, so assuming it never widens access.
+        if state.policy.is_none() && personal_by_key(&state.space) {
+            state.policy = Some(Policy::Personal);
+            state.members = Members::default();
         }
         state
     }
@@ -471,6 +486,38 @@ mod tests {
 
     fn rw(read: bool, write: bool) -> MemberAccess {
         MemberAccess { read, write }
+    }
+
+    #[test]
+    fn personal_spaces_need_no_policy_record() {
+        let ctx = Ctx::default();
+        let empty: Vec<(&str, &str, &Map)> = Vec::new();
+        // Only-me and the block space: no record means personal, so the
+        // owner sees them and nobody else does.
+        for space in [
+            only_me_space(ALICE).unwrap(),
+            crate::space::blocks_space(ALICE).unwrap(),
+        ] {
+            let s = SpaceState::from_authority_records(space, empty.clone());
+            assert_eq!(s.policy, Some(Policy::Personal));
+            assert!(can_view_space(Some(ALICE), &s, &ctx));
+            assert!(!can_view_space(Some(BOB), &s, &ctx));
+        }
+        // A group with no record still has no policy and shows to nobody.
+        let g = SpaceState::from_authority_records(group_space(ALICE, SKEY).unwrap(), empty);
+        assert_eq!(g.policy, None);
+        assert!(!can_view_space(Some(ALICE), &g, &ctx));
+        // A stray member record in only-me is dropped.
+        let member: Map = BTreeMap::from([
+            ("read".to_string(), Value::Bool(true)),
+            ("write".to_string(), Value::Bool(true)),
+        ]);
+        let s = SpaceState::from_authority_records(
+            only_me_space(ALICE).unwrap(),
+            [(MEMBER_RECORD, BOB, &member)],
+        );
+        assert!(s.members.is_empty());
+        assert!(!can_view_space(Some(BOB), &s, &ctx));
     }
 
     fn group() -> SpaceState {
