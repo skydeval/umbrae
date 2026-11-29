@@ -105,8 +105,10 @@ pub fn generator_service_ok(generator: &FeedGenerator, state: &SpaceState) -> bo
 pub enum ReferencedPost {
     /// The post itself.
     Visible,
-    /// The usual block notice: a block between the viewer and the post's
-    /// author or authority is the only thing hiding it.
+    /// The block notice, `tools.umbrae.community.defs#blockedPost`: a block
+    /// either way between the viewer and the post's author or authority,
+    /// public or hidden (with the context that folds hidden blocks in), is
+    /// the only thing hiding it. Only the two parties of a block get it.
     Blocked,
     /// `tools.umbrae.community.defs#unavailablePost`, with no author, text
     /// or reason: deleted, its author no longer a writer, its space failing

@@ -110,13 +110,20 @@ pub const COMMUNITY_REMOVE: &str = "tools.umbrae.community.remove";
 pub const COMMUNITY_LIST_MINE: &str = "tools.umbrae.community.listMyCommunities";
 pub const COMMUNITY_REGISTER_SPACE: &str = "tools.umbrae.community.registerSpace";
 pub const COMMUNITY_REGISTER_PROFILE: &str = "tools.umbrae.community.registerProfile";
-/// Shared community definitions: `#communityRef` and `#unavailablePost`.
+/// Shared community definitions: `#communityRef`, `#unavailablePost` and
+/// `#blockedPost`.
 pub const COMMUNITY_DEFS: &str = "tools.umbrae.community.defs";
 /// The placeholder a community app shows for a post the viewer can't see.
 pub const UNAVAILABLE_POST: &str = "tools.umbrae.community.defs#unavailablePost";
+/// The block notice for a hidden post, shown to the two parties of a block,
+/// hidden or public, where the block is the only thing hiding the post.
+pub const BLOCKED_POST: &str = "tools.umbrae.community.defs#blockedPost";
 /// Reading a hidden profile through the viewer's serving app.
 pub const ACTOR_GET_PROFILE: &str = "tools.umbrae.actor.getProfile";
 pub const ACTOR_GET_PROFILE_BLOB: &str = "tools.umbrae.actor.getProfileBlob";
+/// The hidden blocks between the viewer and some accounts, either way, from
+/// the block spaces a serving app holds.
+pub const ACTOR_GET_RELATIONSHIPS: &str = "tools.umbrae.actor.getRelationships";
 /// The followers space's key: a private account's approved followers.
 pub const FOLLOWERS_SKEY: &str = "followers";
 /// An account's "everyone with Umbrae" space key.
@@ -350,6 +357,10 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/actor/getProfileBlob.json"),
     ),
     (
+        ACTOR_GET_RELATIONSHIPS,
+        include_str!("../lexicons/tools/umbrae/actor/getRelationships.json"),
+    ),
+    (
         PRIVATE_SPACE_TYPE,
         include_str!("../lexicons/tools/umbrae/private.json"),
     ),
@@ -445,6 +456,91 @@ mod tests {
         assert!(defs["defs"][name].is_object());
         assert!(get(POST).is_some());
         assert!(get("tools.umbrae.nope").is_none());
+    }
+
+    #[test]
+    fn hidden_block_notices() {
+        // The block notice: a string URI (not an at-uri), blocked a const
+        // true, and the author with which way the block runs.
+        let defs: Value = serde_json::from_str(get(COMMUNITY_DEFS).unwrap()).unwrap();
+        let (doc, name) = BLOCKED_POST.split_once('#').unwrap();
+        assert_eq!(doc, COMMUNITY_DEFS);
+        let bp = &defs["defs"][name];
+        assert_eq!(
+            bp["required"],
+            serde_json::json!(["uri", "blocked", "author"])
+        );
+        assert_eq!(bp["properties"]["uri"]["type"], "string");
+        assert!(bp["properties"]["uri"]["format"].is_null());
+        assert_eq!(bp["properties"]["blocked"]["const"], true);
+        assert_eq!(bp["properties"]["author"]["ref"], "#blockedAuthor");
+        let author = &defs["defs"]["blockedAuthor"];
+        assert_eq!(author["required"], serde_json::json!(["did"]));
+        for k in ["blockedBy", "blocking"] {
+            assert_eq!(
+                author["properties"]["viewer"]["properties"][k]["type"],
+                "boolean"
+            );
+        }
+
+        // getRelationships: 1 to 25 DIDs in, one relationship each out.
+        let rel: Value = serde_json::from_str(get(ACTOR_GET_RELATIONSHIPS).unwrap()).unwrap();
+        let main = &rel["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        let actors = &main["parameters"]["properties"]["actors"];
+        assert_eq!(
+            (&actors["minLength"], &actors["maxLength"]),
+            (&1.into(), &25.into())
+        );
+        assert_eq!(actors["items"]["format"], "did");
+        assert_eq!(
+            main["output"]["schema"]["properties"]["relationships"]["items"]["ref"],
+            "#relationship"
+        );
+        let r = &rel["defs"]["relationship"];
+        assert_eq!(
+            r["required"],
+            serde_json::json!(["did", "blockedBy", "blocking"])
+        );
+
+        // getAccess and unfollow know blocked; requestFollow refuses with
+        // BlockedByActor; the read surface carries the notice.
+        for nsid in [PRIVATE_GET_ACCESS, PRIVATE_UNFOLLOW] {
+            let v: Value = serde_json::from_str(get(nsid).unwrap()).unwrap();
+            let known =
+                &v["defs"]["main"]["output"]["schema"]["properties"]["state"]["knownValues"];
+            assert_eq!(
+                known,
+                &serde_json::json!(["owner", "allowed", "requested", "blocked", "none"]),
+                "{nsid}"
+            );
+        }
+        let errors = |nsid: &str| -> Vec<String> {
+            let v: Value = serde_json::from_str(get(nsid).unwrap()).unwrap();
+            v["defs"]["main"]["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            errors(PRIVATE_REQUEST_FOLLOW),
+            ["AccountNotFound", "NotAllowed", "BlockedByActor"]
+        );
+        assert_eq!(
+            errors(PRIVATE_LIST_RECORDS),
+            ["AccountNotFound", "BlockedActor", "BlockedByActor"]
+        );
+        let records: Value = serde_json::from_str(get(PRIVATE_GET_RECORDS).unwrap()).unwrap();
+        assert_eq!(
+            records["defs"]["main"]["output"]["schema"]["properties"]["records"]["items"]["refs"],
+            serde_json::json!(["#record", "#notFound", BLOCKED_POST])
+        );
+        let inter: Value = serde_json::from_str(get(PRIVATE_LIST_INTERACTIONS).unwrap()).unwrap();
+        let out = &inter["defs"]["main"]["output"]["schema"];
+        assert_eq!(out["properties"]["blocked"]["items"]["ref"], BLOCKED_POST);
+        assert_eq!(out["required"], serde_json::json!(["records"]));
     }
 
     #[test]

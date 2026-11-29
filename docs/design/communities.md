@@ -117,7 +117,7 @@ Every record goes in its author's own space for the community: posts, replies, l
 - **Where a referenced post isn't visible**, as a reply's parent, root or ancestor, or as a quoted post, the app shows `tools.umbrae.community.defs#unavailablePost` in its place (`referenced_post`). A post is unavailable when it was deleted, its author was removed, demoted or left, its space fails `check_community_policy`, or the app doesn't hold it.
 - **The placeholder** has no author, no text and no reason. A deleted post and a removed member's post look the same, so removals aren't announced.
 - **Raw references:** a reply's own record names its parent's URI, which includes the parent's author DID. The app doesn't pass on a reply's raw `reply` refs, or a quote's raw embed, when the target is unavailable.
-- **Blocks** keep the usual handling: a placeholder never replaces a block notice.
+- **Blocks** keep the usual handling: a placeholder never replaces a block notice. Where a block either way between the viewer and the post's author or authority, a hidden one included, is the only reason, the app shows `tools.umbrae.community.defs#blockedPost` to the two parties (see [Block notices](hidden-posts.md#block-notices)); where anything else hides the post too, the placeholder.
 - Likes and reposts of an unavailable post aren't shown.
 
 ## Records outside the community
@@ -215,7 +215,7 @@ A member's hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) reach each
 - **The token:** the caller's own fresh delegation for its block space. The app syncs it at once, with that token and its own attestation. The block space holds nothing but the list, so the app gets nothing else.
 - **Answers:** `NotAllowed` to a non-member, and rate-limited per caller. If the app can't sync (no space, or a refused token), it answers `BlocksNotFound` and drops any list it holds for the caller, so a deleted block space unblocks everywhere.
 - **Holding it:** the app keeps the list only while the owner is a member of one of its communities, as for the profile.
-- **Enforcing it:** the app folds the list into its blocks, so the blocked account stops seeing the owner's posts, replies, likes, reposts, quotes, feeds and lists in the community, and its profile and status, with no block notice.
+- **Enforcing it:** the app folds the list into its blocks, so the blocked account stops seeing the owner's posts, replies, likes, reposts, quotes, feeds and lists in the community, and its profile and status. Where a post is referred to, the two parties get the block notice, as for a public block; nobody else sees anything new.
 - **Known limits:** the app reads the whole list, which the owner's client says the first time it hands it to a community app. A community the client doesn't know about (an operator added the owner in the admin) gets no list until the client learns of it, so the block fails open there until then.
 
 ### Moderation

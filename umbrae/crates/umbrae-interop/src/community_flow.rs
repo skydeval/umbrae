@@ -1379,6 +1379,14 @@ pub(crate) fn run(
     let dan_sees = |lists: &BlockLists| can_view_record(d, &lr_uri, &b_now, &Folded(lists));
     let blocked_out = !dan_sees(&lists);
     let eve_sees = can_view_record(Some(&eve.did), &lr_uri, &b_now, &Folded(&lists));
+    // Referred to, Bob's reply is the block notice for Dan, as a public
+    // block's would be, the block counting both ways; Eve sees the post.
+    let shown_as = |v: &str, lists: &BlockLists| {
+        referenced_post(Some(v), &lr_uri, Some(&b_now), &Folded(lists))
+    };
+    let dan_notice = shown_as(&dan.did, &lists);
+    let eve_ref = shown_as(&eve.did, &lists);
+    let both_ways = Folded(&lists).blocked(&dan.did, &bob.did) == Tri::Yes;
     pds.post(
         "com.atproto.space.deleteSpace",
         &json!({ "space": bl_space.to_string() }),
@@ -1387,7 +1395,7 @@ pub(crate) fn run(
     .ok("deleteSpace bob's blocks")?;
     let gone = register_blocks(pds, dir, &app_client, &mut lists, &bob, KEY);
     report.check(
-        "community: registerBlocks: the app syncs Bob's block space with his token and its attestation, asking checkAccess nothing; Dan, hidden-blocked, no longer sees Bob's reply while Eve does; Carol, not a member, gets NotAllowed; after Bob deletes the space the app answers BlocksNotFound, drops the list, and Dan sees it again",
+        "community: registerBlocks: the app syncs Bob's block space with his token and its attestation, asking checkAccess nothing; Dan, hidden-blocked, no longer sees Bob's reply while Eve does, and where it's referred to Dan gets the block notice and Eve the post; Carol, not a member, gets NotAllowed; after Bob deletes the space the app answers BlocksNotFound, drops the list, and Dan sees it again",
         match (&bob_reg, &carol_reg, &gone) {
             (Ok(1), Err(c_err), Err(g_err))
                 if c_err == "NotAllowed"
@@ -1395,12 +1403,16 @@ pub(crate) fn run(
                     && c.is_empty()
                     && blocked_out
                     && eve_sees
+                    && dan_notice == ReferencedPost::Blocked
+                    && eve_ref == ReferencedPost::Visible
+                    && both_ways
                     && !lists.contains_key(&bob.did)
-                    && dan_sees(&lists) =>
+                    && dan_sees(&lists)
+                    && shown_as(&dan.did, &lists) == ReferencedPost::Visible =>
             {
                 Ok("1 block held, then dropped".into())
             }
-            other => Err(format!("{other:?}; calls {c:?}; blocked out {blocked_out}; eve {eve_sees}; lists {lists:?}")),
+            other => Err(format!("{other:?}; calls {c:?}; blocked out {blocked_out}; eve {eve_sees}; dan notice {dan_notice:?}; eve ref {eve_ref:?}; lists {lists:?}")),
         },
     );
 

@@ -1,0 +1,68 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.actor.getRelationships",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The hidden blocks between the viewer and each of up to 25 accounts, in either direction, so a client can tell a hidden-blocked viewer it's blocked, as it would for a public block. Only the two parties learn of a hidden block this way; nobody else's is ever answered. Public blocks aren't covered: they're in the public graph. Served by a serving app (the viewer's own, or a private account's servingApp) at its #umbrae_app endpoint, with atproto service auth (iss the viewer, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to that app. The app answers from the block spaces it holds and fails closed to false.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actors"
+        ],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 25,
+            "items": {
+              "type": "string",
+              "format": "did"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "relationships"
+          ],
+          "properties": {
+            "relationships": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#relationship"
+              },
+              "description": "One per actor asked for, in order."
+            }
+          }
+        }
+      }
+    },
+    "relationship": {
+      "type": "object",
+      "required": [
+        "did",
+        "blockedBy",
+        "blocking"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        },
+        "blockedBy": {
+          "type": "boolean",
+          "description": "The actor hidden-blocks the viewer. False where the app doesn't hold the actor's block space."
+        },
+        "blocking": {
+          "type": "boolean",
+          "description": "The viewer hidden-blocks the actor. False where the app doesn't hold the viewer's block space."
+        }
+      }
+    }
+  }
+}

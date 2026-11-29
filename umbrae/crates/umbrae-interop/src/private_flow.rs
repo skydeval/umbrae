@@ -33,11 +33,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use umbrae::access::hidden_blocks;
+use umbrae::access::{hidden_blocks, hidden_relationship};
 use umbrae::placement::{leaks_hidden, like_space, reply_space};
 use umbrae::private::{
     approved_followers, approved_followers_since, can_view_private, departed_approvals,
-    going_public_value, interaction_counts, stays_private, PrivateInputs, Unfollowed,
+    going_public_value, interaction_counts, private_read, stays_private, PrivateInputs,
+    PrivateRead, Unfollowed,
 };
 use umbrae::space::{blocks_space, check_private_policy, private_space, private_uri, public_uri};
 use umbrae::{Tri, ViewContext, PRIVATE_SPACE_TYPE};
@@ -153,13 +154,25 @@ impl ViewContext for AppCtx {
     }
 }
 
+/// Whether `owner` hidden-blocks `caller`, from the block space the app
+/// synced.
+fn hidden_blocked(owner: &str, caller: &str) -> bool {
+    HIDDEN
+        .lock()
+        .unwrap()
+        .as_ref()
+        .is_some_and(|(o, set)| o == owner && set.contains(caller))
+}
+
 /// The stand-in's `getAccess {actor}` for `viewer`: a hidden-blocked
-/// account with a request waiting gets `requested`, as any pending request
-/// does, never a sign of the block.
+/// account gets `blocked`, as it's told of a public block, ahead of any
+/// request; `requested` only for a real pending request.
 fn get_access(owner: &str, viewer: &str) -> &'static str {
     let rules = RULES.lock().unwrap().clone();
     if viewer == owner {
         "owner"
+    } else if hidden_blocked(owner, viewer) {
+        "blocked"
     } else if can_view_private(Some(viewer), owner, rules.as_ref(), &AppInputs, &AppCtx) {
         "allowed"
     } else if REQUESTS.lock().unwrap().contains(viewer) {
@@ -562,8 +575,12 @@ fn following(owner: &str, viewer: &str) -> bool {
 
 /// The stand-in's `requestFollow {actor}` by `caller`: taken from any
 /// account that isn't following, whatever other rules admit it. After an
-/// unfollow, the account has asked again from now on.
-fn request_follow(owner: &str, caller: &str) -> (&'static str, bool) {
+/// unfollow, the account has asked again from now on. A hidden-blocked
+/// caller is refused with `BlockedByActor`, and nothing is stored.
+fn request_follow(owner: &str, caller: &str) -> Result<(&'static str, bool), &'static str> {
+    if hidden_blocked(owner, caller) {
+        return Err("BlockedByActor");
+    }
     if !following(owner, caller) {
         REQUESTS.lock().unwrap().insert(caller.to_owned());
         let key = (owner.to_owned(), caller.to_owned());
@@ -576,7 +593,7 @@ fn request_follow(owner: &str, caller: &str) -> (&'static str, bool) {
         "allowed" => "allowed",
         _ => "requested",
     };
-    (state, following(owner, caller))
+    Ok((state, following(owner, caller)))
 }
 
 /// The stand-in's `unfollow {actor}` by `caller`: accepted from anyone,
@@ -594,6 +611,27 @@ fn unfollow(space: &SpaceRef, caller: &str) -> (&'static str, bool) {
         recompute(space);
     }
     (get_access(owner, caller), following(owner, caller))
+}
+
+/// The stand-in's `getRelationships {actors}` for `viewer`: from the block
+/// space it holds, one `(did, blockedBy, blocking)` per actor, in order;
+/// `InvalidRequest` outside 1 to 25 actors.
+fn get_relationships(
+    viewer: &str,
+    actors: &[&str],
+) -> Result<Vec<(String, bool, bool)>, &'static str> {
+    if actors.is_empty() || actors.len() > 25 {
+        return Err("InvalidRequest");
+    }
+    let held: BTreeMap<String, BTreeSet<String>> =
+        HIDDEN.lock().unwrap().clone().into_iter().collect();
+    Ok(actors
+        .iter()
+        .map(|a| {
+            let r = hidden_relationship(viewer, a, &held);
+            ((*a).to_owned(), r.blocked_by, r.blocking)
+        })
+        .collect())
 }
 
 /// The stand-in's `withdrawRequest {actor}`: a pending request goes, and an
@@ -1416,7 +1454,8 @@ pub(crate) fn run(
     // him in hidden mode. The app reads her block space on her delegation,
     // folds it into its blocks, and from then on answers no write for him,
     // so his reply never enters the writer set; his follow request is
-    // taken and getAccess says only "requested".
+    // refused with BlockedByActor and stores nothing, and getAccess says
+    // "blocked", as he'd be told of a public block.
     let dave = create_account(pds, "pvdave")?;
     let dk = "3mbpaaaaaaa2s";
     space_writes(
@@ -1465,7 +1504,11 @@ pub(crate) fn run(
         .collect();
     let set = hidden_blocks(&blocks, recs.iter().map(|(u, v)| (u, v)));
     *HIDDEN.lock().unwrap() = Some((alice.did.clone(), set.clone()));
+    let reqs_pre = REQUESTS.lock().unwrap().clone();
+    let unf_pre = UNFOLLOWS.lock().unwrap().clone();
     let dave_req = request_follow(&alice.did, &dave.did);
+    let stored_nothing =
+        *REQUESTS.lock().unwrap() == reqs_pre && *UNFOLLOWS.lock().unwrap() == unf_pre;
     let n = ncalls();
     let dr = space_writes(
         pds,
@@ -1495,7 +1538,7 @@ pub(crate) fn run(
     );
     let after = get_access(&alice.did, &dave.did);
     report.check(
-        "private: a hidden block: Dave, approved, passes the rules; Alice blocks him in her block space, which the app syncs on her delegation; his next write is asked and answered no write, so he isn't tracked, and getAccess after his follow request says only requested",
+        "private: a hidden block: Dave, approved, passes the rules; Alice blocks him in her block space, which the app syncs on her delegation; his follow request is refused with BlockedByActor and stores nothing; his next write is asked and answered no write, so he isn't tracked; getAccess says blocked",
         if before == "allowed"
             && bw.status == 200
             && set == BTreeSet::from([dave.did.clone()])
@@ -1504,19 +1547,67 @@ pub(crate) fn run(
             && !dave_calls.is_empty()
             && dave_calls.iter().all(|x| x.answer == (false, false))
             && !s_hb.writers.contains(&dave.did)
-            && after == "requested"
-            && dave_req == ("requested", false)
+            && after == "blocked"
+            && dave_req == Err("BlockedByActor")
+            && stored_nothing
+            && !REQUESTS.lock().unwrap().contains(&dave.did)
         {
             Ok(format!("before {before}; {} call(s) for dave, all no; after {after}", dave_calls.len()))
         } else {
-            Err(format!("before {before}; block {}; set {set:?}; dave {}; calls {dave_calls:?}; writers {:?}; after {after}; request {dave_req:?}", show(&bw), show(&dr), s_hb.writers))
+            Err(format!("before {before}; block {}; set {set:?}; dave {}; calls {dave_calls:?}; writers {:?}; after {after}; request {dave_req:?}; stored nothing {stored_nothing}", show(&bw), show(&dr), s_hb.writers))
         },
     );
 
-    // ---- Dave, hidden-blocked, unfollows. It's accepted silently and
-    // recorded like anyone's: his pending request goes, he's answered as a
-    // blocked caller is, and his approval, still held, is listed to Alice as
-    // a departure, though his request never was.
+    // ---- getRelationships, from the block space the app holds: Dave
+    // learns Alice blocks him, Alice that she blocks Dave, and Carol, a
+    // third party, nothing about either; 0 or 26 actors are refused.
+    // The read surface, on a post of Alice's from the app's last sync: the
+    // notice for Dave, whom only the block keeps out; not found for Carol,
+    // outside the rules; the post for Alice.
+    let alice_post = HELD
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(u, _, _)| u.author() == alice.did && u.collection() == BSKY_POST)
+        .map(|(u, _, _)| u.clone());
+    let reads = alice_post.as_ref().map(|u| {
+        let rules = RULES.lock().unwrap().clone();
+        let read = |v: &Account| private_read(Some(&v.did), u, rules.as_ref(), &AppInputs, &AppCtx);
+        (read(&dave), read(&carol), read(&alice))
+    });
+    report.check(
+        "private: the read surface for a hidden-blocked viewer: Alice's synced post is the block notice for Dave, not found for Carol (outside the rules) and shown to Alice",
+        if reads == Some((PrivateRead::Blocked, PrivateRead::NotFound, PrivateRead::Shown)) {
+            Ok(format!("{reads:?}"))
+        } else {
+            Err(format!("post {alice_post:?}; reads {reads:?}"))
+        },
+    );
+
+    let dave_sees = get_relationships(&dave.did, &[alice.did.as_str(), carol.did.as_str()]);
+    let alice_sees = get_relationships(&alice.did, &[dave.did.as_str(), bob.did.as_str()]);
+    let carol_sees = get_relationships(&carol.did, &[alice.did.as_str(), dave.did.as_str()]);
+    let none = get_relationships(&dave.did, &[]);
+    let many = vec![alice.did.as_str(); 26];
+    let too_many = get_relationships(&dave.did, &many);
+    let rel = |d: &Account, by: bool, ing: bool| (d.did.clone(), by, ing);
+    report.check(
+        "private: getRelationships from the synced block space, both ways: Dave gets blockedBy from Alice, Alice gets blocking for Dave, nothing else for anyone, Carol (a third party) nothing about either; 0 and 26 actors refused with InvalidRequest",
+        if dave_sees == Ok(vec![rel(&alice, true, false), rel(&carol, false, false)])
+            && alice_sees == Ok(vec![rel(&dave, false, true), rel(&bob, false, false)])
+            && carol_sees == Ok(vec![rel(&alice, false, false), rel(&dave, false, false)])
+            && none == Err("InvalidRequest")
+            && too_many == Err("InvalidRequest")
+        {
+            Ok(format!("dave {dave_sees:?}; alice {alice_sees:?}"))
+        } else {
+            Err(format!("dave {dave_sees:?}; alice {alice_sees:?}; carol {carol_sees:?}; none {none:?}; many {too_many:?}"))
+        },
+    );
+
+    // ---- Dave, hidden-blocked, unfollows. It's accepted and recorded like
+    // anyone's, he's answered blocked, and his approval, still held, is
+    // listed to Alice as a departure. He never had a request stored.
     let (reqs_before, _) = list_requests(&space);
     let dave_held = HELD
         .lock()
@@ -1532,15 +1623,15 @@ pub(crate) fn run(
         .copied();
     let pending = REQUESTS.lock().unwrap().contains(&dave.did);
     report.check(
-        "private: a hidden-blocked account unfollows: accepted silently and answered none, not following, as a blocked caller; recorded as standing, his pending request dropped; his request was never listed to Alice, but his still-held approval is, as a departure by its key",
+        "private: a hidden-blocked account unfollows: accepted and answered blocked, not following; recorded as standing, with no request stored before or after; none listed to Alice, but his still-held approval is, as a departure by its key",
         if dave_held
             && !reqs_before.contains(&dave.did)
-            && dave_un == ("none", false)
+            && dave_un == ("blocked", false)
             && recorded == Some(Unfollowed::Standing)
             && !pending
             && !reqs_after.contains(&dave.did)
             && deps.get(&dave.did) == Some(&vec![dk.to_owned()])
-            && get_access(&alice.did, &dave.did) == "none"
+            && get_access(&alice.did, &dave.did) == "blocked"
         {
             Ok(format!("answer {dave_un:?}; departures {deps:?}"))
         } else {
@@ -1696,11 +1787,11 @@ pub(crate) fn run(
     let (reqs4, deps4) = list_requests(&space);
     report.check(
         "private unfollow: Erin asks again (and withdraws, standing again, and asks once more); she's requested, not following; neither earlier approval counts, she's listed as a request, and departures still name both keys",
-        if asked1 == ("requested", false)
+        if asked1 == Ok(("requested", false))
             && matches!(after_ask, Some(Unfollowed::Requested(_)))
             && after_withdraw == Some(Unfollowed::Standing)
             && !pending_after_withdraw
-            && asked == ("requested", false)
+            && asked == Ok(("requested", false))
             && matches!(UNFOLLOWS.lock().unwrap().get(&key), Some(Unfollowed::Requested(_)))
             && !set4.contains(&erin.did)
             && state() == ("requested", false)

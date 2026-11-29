@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Replies, likes, reposts and quotes of one of a private account's records, for a viewer who passes its rules: those inside its private space, by actors who still pass the rules, and public ones. Nothing for anyone else. Served and authenticated as tools.umbrae.private.getRecords.",
+      "description": "Replies, likes, reposts and quotes of one of a private account's records, for a viewer who passes its rules: those inside its private space, by actors who still pass the rules, and public ones. Nothing for anyone else. Replies and quotes whose author blocks, or is blocked by, the viewer come back in blocked, where that block is the only thing hiding them, as tools.umbrae.private.getRecords decides; likes and reposts by such authors are left out. Served and authenticated as tools.umbrae.private.getRecords.",
       "parameters": {
         "type": "params",
         "required": [
@@ -42,6 +42,14 @@
             },
             "cursor": {
               "type": "string"
+            },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.community.defs#blockedPost"
+              },
+              "description": "The block notices for this page: replies and quotes in the page's range that records leaves out because of a block between the viewer and their author. Absent means none."
             }
           }
         }

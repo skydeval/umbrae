@@ -32,9 +32,10 @@
                 "owner",
                 "allowed",
                 "requested",
+                "blocked",
                 "none"
               ],
-              "description": "owner: the caller is the account. allowed: the caller passes its rules now. requested: a follow request is waiting. none: anything else."
+              "description": "owner: the caller is the account. allowed: the caller passes its rules now. requested: a follow request from the caller is waiting. blocked: the account hidden-blocks the caller, ahead of any request; only the caller learns it, and a public block shows in the public graph as usual. none: anything else."
             },
             "following": {
               "type": "boolean",

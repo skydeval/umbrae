@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "A private account's own records in one collection, newest first, for a viewer who passes its rules. Nothing for anyone else. Served and authenticated as tools.umbrae.private.getRecords.",
+      "description": "A private account's own records in one collection, newest first, for a viewer who passes its rules. Nothing for anyone else, except that a caller with a block either way between it and the account gets BlockedByActor or BlockedActor, as app.bsky.feed.getAuthorFeed answers, a hidden block included. Served and authenticated as tools.umbrae.private.getRecords.",
       "parameters": {
         "type": "params",
         "required": [
@@ -52,6 +52,14 @@
         {
           "name": "AccountNotFound",
           "description": "Not a private account this app serves."
+        },
+        {
+          "name": "BlockedActor",
+          "description": "The caller blocks the account, publicly or hidden, where the app knows it."
+        },
+        {
+          "name": "BlockedByActor",
+          "description": "The account blocks the caller, publicly or hidden."
         }
       ]
     }

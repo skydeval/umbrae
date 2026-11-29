@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.8] - 2026-11-29
+
+Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as with a public block, and only it learns so: the block stays out of the public repo, and third parties see nothing new. This reverses 0.10.4's rule that a hidden block never shows a notice.
+
+### Added
+- `tools.umbrae.community.defs#blockedPost` (`BLOCKED_POST`) and `#blockedAuthor`: `{uri, blocked: true, author: {did, viewer: {blockedBy?, blocking?}}}`, mirroring `app.bsky.feed.defs#blockedPost`, with `uri` a plain string (an `at:space` URI). Serving apps show it for a hidden post where a block either way between the viewer and the author, public or hidden, a list block or a block-action subscription, is the only thing hiding it; otherwise the placeholder, as before, so a block never reveals that a removed author is behind it.
+- `tools.umbrae.actor.getRelationships {actors}` (`ACTOR_GET_RELATIONSHIPS`, 1 to 25 DIDs), at a serving app with service auth (`iss` the viewer): `{relationships: [{did, blockedBy, blocking}]}`, hidden blocks only, from the block spaces the app holds, false where it holds none. `umbrae::access::hidden_relationship` and `HiddenRelationship` compute it.
+- `umbrae::private::private_read` and `PrivateRead` (`Shown`, `Blocked`, `NotFound`; `#[non_exhaustive]`): what the private read surface answers for a held record. `Blocked` only when lifting the block between the viewer and the record's author alone would show it.
+- `getAccess` and `unfollow`: `state` gains the known value `blocked`, for a caller the account hidden-blocks, ahead of any request; `requested` is answered only for a real pending request.
+- `requestFollow`: the error `BlockedByActor` for a hidden-blocked caller, which stores nothing. `NotAllowed` stays for other blocks.
+- The private read surface: `getRecords` items may be `tools.umbrae.community.defs#blockedPost`; `listInteractions` output gains optional `blocked`, the notices for replies and quotes in the page; `listRecords` gains the errors `BlockedActor` and `BlockedByActor`, as `app.bsky.feed.getAuthorFeed`.
+- Interop coverage on both PDSes: hidden-blocked Dave's follow request refused with `BlockedByActor`, storing nothing, and `getAccess` answering `blocked`; his unfollow recorded and answered `blocked`; Alice's synced post the block notice for Dave, not found for Carol, outside the rules; `getRelationships` from the synced block space both ways (Dave `blockedBy`, Alice `blocking`), nothing for a third party, and 0 or 26 actors refused; at the community app, Bob's referenced reply the block notice for Dan, hidden-blocked, and the post for Eve.
+
+### Changed
+- `referenced_post` answers `Blocked` for a hidden block too, with the context that folds hidden blocks in; apps no longer show it as `Unavailable`. The access docs and `registerBlocks`' description say so.
+- `getAccess`, `unfollow`, `requestFollow`, `getRecords`, `listRecords` and `listInteractions` descriptions describe the notices. Lexicons are republished with this release.
+- Docs: accounts.md has notices and `getRelationships` in place of "no block notice"; hidden-posts.md has block notices; communities.md the notice beside the placeholder and at a community app; private-accounts.md `blocked`, `BlockedByActor` and the read surface's notices.
+
 ## [0.10.7] - 2026-11-29
 
 A follower of a private account can unfollow. The approval stays the owner's record; the serving app records the unfollow, and until the follower requests again none of the owner's approvals of it count.
@@ -418,7 +436,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.7...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.8...HEAD
+[0.10.8]: https://github.com/skydeval/umbrae/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/skydeval/umbrae/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
 [0.10.5]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6

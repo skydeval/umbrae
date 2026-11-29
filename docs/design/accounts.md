@@ -64,8 +64,11 @@ An app holding the list reads it with `hidden_blocks(space, records)` and folds 
 
 ### Without broadcasting
 
-- **No block notice:** where a hidden block is the only block between a viewer and a record's author or authority, the app answers as if the record isn't there: the unavailable placeholder, `ProfileNotFound` or `notFound`. Public blocks keep their usual handling.
-- **Follow requests:** a private account's app accepts `requestFollow` from a hidden-blocked account, as from anyone, never lists it to the owner, and answers `getAccess` with `requested`.
+A hidden-blocked account is told it's blocked, exactly as with a public block. Only it learns so: the block stays out of the public repo, and third parties see nothing new.
+- **Block notices:** where a block either way between a viewer and a post's author or authority, hidden or public, is the only thing hiding it, the app shows `tools.umbrae.community.defs#blockedPost`, to the blocked account and to the owner alike (see [Block notices](hidden-posts.md#block-notices)). Where anything else hides it too, the unavailable placeholder or `notFound`, so a block never reveals that a removed author is behind it.
+- **Relationships:** `tools.umbrae.actor.getRelationships {actors}` (`ACTOR_GET_RELATIONSHIPS`, 1 to 25 DIDs), at a serving app with service auth (`iss` the viewer), answers `{did, blockedBy, blocking}` for each from the block spaces the app holds (`hidden_relationship`): `blockedBy` when that account hidden-blocks the viewer, `blocking` when the viewer hidden-blocks it, false where the app doesn't hold the list. It covers hidden blocks only and answers only the viewer's own; public blocks are in the public graph. Clients show the block as they show a public one.
+- **The profile:** `getProfile` still answers `ProfileNotFound` to a hidden-blocked viewer; its client tells the block from `getRelationships`.
+- **Private accounts:** `getAccess` and `unfollow` answer `blocked` to a hidden-blocked caller, and `requestFollow` refuses it with `BlockedByActor`, storing nothing (see [Private accounts](private-accounts.md#unfollowing)).
 - **Nothing public** is written to the owner's repo.
 
 ### Spaces whose members read directly
@@ -83,7 +86,7 @@ Group and followers members, and list-space subscribers, read with their own cre
 - **Moderation is untouched:** moderators keep their paths, and a labeler acting as a label writer keeps its write access.
 - **Third parties:** an app may also hide the blocked account's replies, likes, reposts and quotes of the owner's records from other viewers. It's optional.
 - **In the owner's own views,** its client applies the list everywhere, public and hidden.
-- **What it reveals:** the whole list to each app it's handed to, community apps included (the client says so the first time it hands it to one); the block space to the owner's PDS; a removal to group, followers and list-space members. The blocked account can still infer the block by comparing with a second account, as with any block.
+- **What it reveals:** the whole list to each app it's handed to, community apps included (the client says so the first time it hands it to one); the block space to the owner's PDS; a removal to group, followers and list-space members; and the block itself to the blocked account, as a public block would.
 - **Timing:** an app applies a block from its next sync of the block space, at once after the client's delegation or `registerBlocks`.
 
 A mod-list subscription with `action: block` is a different thing: it lives in only-me and applies only in the subscriber's client (see [Applying them](lists.md#applying-them)).

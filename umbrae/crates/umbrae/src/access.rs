@@ -47,14 +47,18 @@
 //! answers `checkAccess` with nothing for the blocked account in the
 //! owner's everyone space.
 //!
-//! A hidden block is never broadcast. Where it's the only block between a
-//! viewer and a record's author or authority, the app answers as if the
-//! record isn't there: the unavailable placeholder, `ProfileNotFound` or
-//! `notFound`, never a block notice. With
-//! [`crate::community::referenced_post`], call it with the context that
-//! folds hidden blocks in, and show `Blocked` as `Unavailable` unless the
-//! same call with public blocks alone also answers `Blocked`. Moderation
-//! paths are untouched.
+//! A hidden block is never broadcast, but the two parties are told, as for
+//! a public block. Where a block either way between the viewer and a post's
+//! author or authority, hidden or public, is the only thing hiding it, the
+//! app shows the block notice (`tools.umbrae.community.defs#blockedPost`):
+//! [`crate::community::referenced_post`] and
+//! [`crate::private::private_read`] answer `Blocked` when called with the
+//! context that folds hidden blocks in. Where anything else hides it too,
+//! they answer the placeholder or not found, so a block never reveals that a
+//! removed author is behind it. Third parties see nothing new. A client
+//! learns the hidden blocks between its viewer and others from
+//! `tools.umbrae.actor.getRelationships` ([`hidden_relationship`]).
+//! Moderation paths are untouched.
 
 use crate::space::{
     check_community_policy, check_policy, is_community_space, is_managed, is_only_me,
@@ -236,6 +240,36 @@ pub fn hidden_blocks<'a>(
             _ => None,
         })
         .collect()
+}
+
+/// The hidden blocks between a viewer and one account, as
+/// `tools.umbrae.actor.getRelationships` answers them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HiddenRelationship {
+    /// The account hidden-blocks the viewer.
+    pub blocked_by: bool,
+    /// The viewer hidden-blocks the account.
+    pub blocking: bool,
+}
+
+/// What `getRelationships` answers `viewer` for `actor`, from the hidden
+/// block lists the app holds: `held` maps each owner whose block space it
+/// syncs to [`hidden_blocks`] of it. A list the app doesn't hold answers
+/// false, and so does the viewer asking about itself. Only the viewer's own
+/// relationships are ever answered, so nobody learns of a third party's
+/// block.
+pub fn hidden_relationship(
+    viewer: &str,
+    actor: &str,
+    held: &BTreeMap<String, BTreeSet<String>>,
+) -> HiddenRelationship {
+    let blocks = |owner: &str, subject: &str| {
+        owner != subject && held.get(owner).is_some_and(|s| s.contains(subject))
+    };
+    HiddenRelationship {
+        blocked_by: blocks(actor, viewer),
+        blocking: blocks(viewer, actor),
+    }
 }
 
 /// Whether `viewer` may see the space at all.
@@ -1017,13 +1051,57 @@ mod tests {
         assert!(!can_view_private(Some(BOB), ALICE, None, &Approved, &ctx));
         assert!(can_view_private(Some(DAVE), ALICE, None, &Approved, &ctx));
 
-        // A post Bob refers to shows as unavailable, not as blocked: the
-        // public-blocks-only call doesn't answer Blocked.
+        // The two parties get the block notice, as for a public block, in
+        // either direction: Bob, blocked, for Alice's post, and Alice, the
+        // blocker, for his. Without the fold, both are visible.
         use crate::community::{referenced_post, ReferencedPost};
-        let shown = referenced_post(Some(BOB), &post(ALICE), Some(&g), &ctx);
-        assert_eq!(shown, ReferencedPost::Blocked);
-        let public_only = referenced_post(Some(BOB), &post(ALICE), Some(&g), &base);
-        assert_eq!(public_only, ReferencedPost::Visible);
+        let seen = |v: &str, a: &str, s: &SpaceState, folded: bool| {
+            if folded {
+                referenced_post(Some(v), &post(a), Some(s), &ctx)
+            } else {
+                referenced_post(Some(v), &post(a), Some(s), &base)
+            }
+        };
+        assert_eq!(seen(BOB, ALICE, &g, true), ReferencedPost::Blocked);
+        assert_eq!(seen(ALICE, BOB, &g, true), ReferencedPost::Blocked);
+        assert_eq!(seen(BOB, ALICE, &g, false), ReferencedPost::Visible);
+        assert_eq!(seen(ALICE, BOB, &g, false), ReferencedPost::Visible);
+        // A third party sees nothing new.
+        assert_eq!(seen(DAVE, ALICE, &g, true), ReferencedPost::Visible);
+        assert_eq!(seen(DAVE, BOB, &g, true), ReferencedPost::Visible);
+        // A block is never the notice where something else hides the post
+        // too: Bob, removed from the group, is no longer a writer, so Alice
+        // and Dave both get the placeholder for his post.
+        let mut removed = group();
+        removed.members = Members::default();
+        removed.members.insert(DAVE, rw(true, false));
+        assert_eq!(
+            seen(ALICE, BOB, &removed, true),
+            ReferencedPost::Unavailable
+        );
+        assert_eq!(seen(DAVE, BOB, &removed, true), ReferencedPost::Unavailable);
+    }
+
+    #[test]
+    fn hidden_relationships_answer_only_the_viewer_both_ways() {
+        let held = BTreeMap::from([(ALICE.to_string(), BTreeSet::from([BOB.to_string()]))]);
+        let rel = |v, a| hidden_relationship(v, a, &held);
+        let r = |blocked_by, blocking| HiddenRelationship {
+            blocked_by,
+            blocking,
+        };
+        // Bob learns Alice blocks him; Alice that she blocks Bob.
+        assert_eq!(rel(BOB, ALICE), r(true, false));
+        assert_eq!(rel(ALICE, BOB), r(false, true));
+        // Nobody else learns of it, and nothing about lists not held.
+        assert_eq!(rel(DAVE, ALICE), r(false, false));
+        assert_eq!(rel(DAVE, BOB), r(false, false));
+        assert_eq!(rel(CAROL, BOB), r(false, false));
+        assert_eq!(rel(BOB, CAROL), r(false, false));
+        assert_eq!(rel(ALICE, ALICE), r(false, false));
+        // A list naming its own owner counts for nothing.
+        let own = BTreeMap::from([(ALICE.to_string(), BTreeSet::from([ALICE.to_string()]))]);
+        assert_eq!(hidden_relationship(ALICE, ALICE, &own), r(false, false));
     }
 
     #[test]

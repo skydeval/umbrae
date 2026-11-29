@@ -27,6 +27,56 @@
       "type": "object",
       "description": "Shown in place of a post the viewer can't see, as a reply's parent, root or ancestor, or as a quoted post: deleted, by an account no longer a writer, in a space that fails the community's policy check, or not held by the app. It has no author, text or reason, so a removal looks like a deletion. A block notice is never replaced by one.",
       "properties": {}
+    },
+    "blockedPost": {
+      "type": "object",
+      "description": "The block notice, shown in place of a hidden post, as app.bsky.feed.defs#blockedPost is for a public one, where a block between the viewer and the post's author, in either direction, is the only thing hiding it: a public block or list block, a hidden block, or a block-action subscription to a hidden or public mod list, wherever the app knows of it. Shown only to the two parties; anyone else gets unavailablePost or not found, as before. Where something besides the block also hides the post (deleted, its author no longer a writer, a policy failing, not held), the app shows unavailablePost instead, so a block never reveals that a removed author is behind it.",
+      "required": [
+        "uri",
+        "blocked",
+        "author"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "The post's URI: its at:space URI, or its at:// URI for a public one."
+        },
+        "blocked": {
+          "type": "boolean",
+          "const": true
+        },
+        "author": {
+          "type": "ref",
+          "ref": "#blockedAuthor"
+        }
+      }
+    },
+    "blockedAuthor": {
+      "type": "object",
+      "description": "The author of a blocked post, as app.bsky.feed.defs#blockedAuthor.",
+      "required": [
+        "did"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        },
+        "viewer": {
+          "type": "object",
+          "description": "Which way the block runs, where the app knows. Absent means false.",
+          "properties": {
+            "blockedBy": {
+              "type": "boolean",
+              "description": "The author blocks the viewer."
+            },
+            "blocking": {
+              "type": "boolean",
+              "description": "The viewer blocks the author."
+            }
+          }
+        }
+      }
     }
   }
 }

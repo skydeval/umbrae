@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Records by URI, for a viewer who passes their owner's rules. Either form names a private account's record: its at:space URI in the private space, or its public at:// alias. A missing record and one the viewer may not see both come back as notFound. Served by the private account's serving app (the servingApp of its declaration), with atproto service auth (iss the viewer, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
+      "description": "Records by URI, for a viewer who passes their owner's rules. Either form names a private account's record: its at:space URI in the private space, or its public at:// alias. A missing record and one the viewer may not see both come back as notFound, except that a record whose author blocks, or is blocked by, the viewer comes back as tools.umbrae.community.defs#blockedPost where that block is the only thing hiding it: the record is held, and the viewer would see it were its own blocks, either way, lifted. Anyone else gets notFound. Served by the private account's serving app (the servingApp of its declaration), with atproto service auth (iss the viewer, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
       "parameters": {
         "type": "params",
         "required": [
@@ -34,7 +34,8 @@
                 "type": "union",
                 "refs": [
                   "#record",
-                  "#notFound"
+                  "#notFound",
+                  "tools.umbrae.community.defs#blockedPost"
                 ]
               },
               "description": "One per URI asked for, in order."
@@ -45,7 +46,7 @@
     },
     "record": {
       "type": "object",
-      "description": "A record, raw. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost.",
+      "description": "A record, raw. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost, or #blockedPost by the same rule as getRecords' own items.",
       "required": [
         "uri",
         "cid",

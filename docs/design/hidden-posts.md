@@ -86,6 +86,14 @@ The placement helpers take the actor. **In a community**, everyone writes only i
   - `can_view_bookmark`: only its owner, and only while they may still see the bookmarked post.
   - A quoted hidden post is looked up in its own space's state. If the viewer can't see it, it shows as unavailable, while the quoting post still shows.
 
+### Block notices
+
+Where a block between the viewer and a hidden post's author or authority, in either direction, is the only thing hiding it, the serving app shows the block notice, `tools.umbrae.community.defs#blockedPost` (`BLOCKED_POST`), as `app.bsky.feed.defs#blockedPost` is for a public post (`referenced_post` answers `Blocked`):
+- **Which blocks:** public blocks and list blocks, hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) and block-action subscriptions to hidden or public mod lists, wherever the app knows of them. A client applying its viewer's own subscriptions shows the same notice.
+- **The shape:** `{uri, blocked: true, author: {did, viewer: {blockedBy?, blocking?}}}`. `uri` is the post's `at:space` URI, a plain string; `viewer` says which way the block runs, where the app knows.
+- **Only the reason:** where anything else hides the post too (deleted, its author no longer a writer, a policy failing, not held), the app shows the unavailable placeholder, so a block never reveals that a removed author is behind it.
+- **Only the two parties:** a third party gets the post, the placeholder or not found, as before. A hidden block gives it nothing new.
+
 ## Verifications and feed generators
 
 Both are written by the authority of an audience space, for its audience: a group, followers, the writer's own community space, or everyone. Never only-me, the profile space, the block space or a list space. Both sit at TIDs, and neither names a hidden record.

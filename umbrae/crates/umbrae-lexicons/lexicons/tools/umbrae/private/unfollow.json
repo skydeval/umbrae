@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Stop following a private account. The app records the unfollow and drops any pending request from the caller. From then on none of the owner's approvals of the caller count until the caller requests again, and then only approvals the app first sees after that request. Accepted from any caller, blocked or not, and with nothing to undo. Served and authenticated as tools.umbrae.private.requestFollow (lxm this method).",
+      "description": "Stop following a private account. The app records the unfollow and drops any pending request from the caller. From then on none of the owner's approvals of the caller count until the caller requests again, and then only approvals the app first sees after that request. Accepted from any caller, blocked or not, and with nothing to undo; a caller the account hidden-blocks is answered blocked. Served and authenticated as tools.umbrae.private.requestFollow (lxm this method).",
       "input": {
         "encoding": "application/json",
         "schema": {
@@ -35,9 +35,10 @@
                 "owner",
                 "allowed",
                 "requested",
+                "blocked",
                 "none"
               ],
-              "description": "The caller's new state, as tools.umbrae.private.getAccess answers it."
+              "description": "The caller's new state, as tools.umbrae.private.getAccess answers it: blocked for a caller the account hidden-blocks."
             },
             "following": {
               "type": "boolean",

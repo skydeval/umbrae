@@ -20,6 +20,10 @@
 //! author who lost access as a writer, and the app's credential still reads
 //! their repo, so the app filters.
 //!
+//! The read surface answers each held record with [`private_read`]: the
+//! record, the block notice for the two parties of a block (hidden ones
+//! included) where it's the only thing hiding the record, or not found.
+//!
 //! The serving app's moderators see private content through its moderation
 //! paths, whatever the rules say. They don't pass the rules: no
 //! `checkAccess` write, and they're never shown as followers.
@@ -135,6 +139,116 @@ pub fn interaction_counts(
     }
     let owner = space.authority();
     uri.author() == owner || can_view_private(Some(uri.author()), owner, rules, inputs, ctx)
+}
+
+/// What the private read surface (`getRecords`, and `listInteractions`'
+/// items) answers a viewer for a record the app holds in a private space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PrivateRead {
+    /// The record, raw.
+    Shown,
+    /// `tools.umbrae.community.defs#blockedPost`: a block between the
+    /// viewer and the record's author, either way, public or hidden, is the
+    /// only thing hiding it.
+    Blocked,
+    /// `notFound`, the same as for a record that isn't there.
+    NotFound,
+}
+
+/// Decide what `viewer` gets for the held record at `uri`, in a private
+/// space whose owner's rules are `rules`. It shows when the viewer passes
+/// the rules ([`can_view_private`]), the record counts
+/// ([`interaction_counts`]), and no block, or list block, runs either way
+/// between the viewer and its author. Only the five native collections are
+/// ever served; the rules and approvals answer `NotFound`.
+///
+/// A block notice only when the block is the only reason: the record shows
+/// once the blocks between the viewer and its author alone are lifted.
+/// Anything else hiding it (the viewer outside the rules, the author no
+/// longer passing them, another block) gives `NotFound`, so a notice never
+/// reveals more than the block itself. A third party never gets `Blocked`
+/// for someone else's block.
+pub fn private_read(
+    viewer: Option<&str>,
+    uri: &SpaceRecordUri,
+    rules: Option<&Rules>,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> PrivateRead {
+    let space = uri.space();
+    let native = PRIVATE_COLLECTIONS
+        .iter()
+        .any(|c| *c == uri.collection() && *c != PRIVATE_RULES);
+    if !native || space.space_type() != PRIVATE_SPACE_TYPE || space.skey() != SELF_RKEY {
+        return PrivateRead::NotFound;
+    }
+    let (owner, author) = (space.authority(), uri.author());
+    let shown = |i: &dyn Fn(&str, &str) -> Tri, c: &dyn Fn(&str, &str) -> Tri| {
+        let unblocked =
+            |v: &str| v == author || (c(v, author) == Tri::No && i(v, author) == Tri::No);
+        let (i, c) = (Lifted(inputs, i), Lifted(ctx, c));
+        viewer.is_some_and(unblocked)
+            && can_view_private(viewer, owner, rules, &i, &c)
+            && interaction_counts(uri, rules, &i, &c)
+    };
+    let as_is_i = |a: &str, b: &str| inputs.list_blocked(a, b);
+    let as_is_c = |a: &str, b: &str| ctx.blocked(a, b);
+    if shown(&as_is_i, &as_is_c) {
+        return PrivateRead::Shown;
+    }
+    let Some(v) = viewer else {
+        return PrivateRead::NotFound;
+    };
+    let pair = |a: &str, b: &str| (a == v && b == author) || (a == author && b == v);
+    let blocked = v != author
+        && (ctx.blocked(v, author) == Tri::Yes || inputs.list_blocked(v, author) == Tri::Yes);
+    let lift_i = |a: &str, b: &str| {
+        if pair(a, b) {
+            Tri::No
+        } else {
+            inputs.list_blocked(a, b)
+        }
+    };
+    let lift_c = |a: &str, b: &str| {
+        if pair(a, b) {
+            Tri::No
+        } else {
+            ctx.blocked(a, b)
+        }
+    };
+    if blocked && shown(&lift_i, &lift_c) {
+        PrivateRead::Blocked
+    } else {
+        PrivateRead::NotFound
+    }
+}
+
+/// Inputs or a context with their block answers replaced.
+struct Lifted<'a, T: ?Sized, F: ?Sized>(&'a T, &'a F);
+
+impl<T: PrivateInputs, F: Fn(&str, &str) -> Tri + ?Sized> PrivateInputs for Lifted<'_, T, F> {
+    fn approved_follower(&self, owner: &str, viewer: &str) -> Tri {
+        self.0.approved_follower(owner, viewer)
+    }
+    fn follows(&self, a: &str, b: &str) -> Tri {
+        self.0.follows(a, b)
+    }
+    fn on_list(&self, list: &PublicUri, did: &str) -> Tri {
+        self.0.on_list(list, did)
+    }
+    fn list_blocked(&self, a: &str, b: &str) -> Tri {
+        (self.1)(a, b)
+    }
+}
+
+impl<T: ViewContext, F: Fn(&str, &str) -> Tri + ?Sized> ViewContext for Lifted<'_, T, F> {
+    fn is_active(&self, did: &str) -> Tri {
+        self.0.is_active(did)
+    }
+    fn blocked(&self, a: &str, b: &str) -> Tri {
+        (self.1)(a, b)
+    }
 }
 
 /// The owner's approved followers: the subjects of the owner's valid
@@ -651,6 +765,80 @@ mod tests {
             .record(ALICE, BSKY_POST, "3mbpaaaaaaa22")
             .unwrap();
         assert!(!interaction_counts(&group, None, &inputs, &OK));
+    }
+
+    #[test]
+    fn the_read_surface_tells_the_two_parties_of_a_block() {
+        use PrivateRead::{Blocked, NotFound, Shown};
+        let space = private_space(ALICE).unwrap();
+        let alices = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa22").unwrap();
+        let bobs = space.record(BOB, BSKY_POST, "3mbpaaaaaaa2e").unwrap();
+        let carols = space.record(CAROL, BSKY_POST, "3mbpaaaaaaa2f").unwrap();
+        let inputs = Inputs {
+            followers: vec![BOB, CAROL, DAN],
+            ..Inputs::default()
+        };
+        let read = |v: &str, uri: &SpaceRecordUri, i: &Inputs, c: &Ctx| {
+            private_read(Some(v), uri, None, i, c)
+        };
+        assert_eq!(read(BOB, &alices, &inputs, &OK), Shown);
+        // Alice blocks Bob, hidden or public alike once folded in: Bob gets
+        // the notice for her post, and Alice for his reply.
+        let ab = Ctx {
+            blocked: vec![(ALICE, BOB)],
+            inactive: vec![],
+        };
+        assert_eq!(read(BOB, &alices, &inputs, &ab), Blocked);
+        assert_eq!(read(ALICE, &bobs, &inputs, &ab), Blocked);
+        // A third party sees nothing new: Alice's post as before, and Bob's
+        // reply gone as for any author who no longer passes, not a notice.
+        assert_eq!(read(DAN, &alices, &inputs, &ab), Shown);
+        assert_eq!(read(DAN, &bobs, &inputs, &ab), NotFound);
+        // A list block either way counts as a block.
+        let lb = Inputs {
+            list_blocks: vec![(BOB, ALICE)],
+            ..inputs
+        };
+        assert_eq!(read(BOB, &alices, &lb, &OK), Blocked);
+        let inputs = Inputs {
+            list_blocks: vec![],
+            ..lb
+        };
+        // Only the reason: Bob blocked and outside the rules gets notFound,
+        // so the notice can't confirm a record he couldn't see anyway.
+        let outside = Inputs {
+            followers: vec![CAROL, DAN],
+            ..Inputs::default()
+        };
+        assert_eq!(read(BOB, &alices, &outside, &ab), NotFound);
+        // Dan blocks Carol, while Alice blocks Dan: Carol's reply hides from
+        // Dan for the block with Alice too, so no notice names Carol.
+        let both = Ctx {
+            blocked: vec![(DAN, CAROL), (ALICE, DAN)],
+            inactive: vec![],
+        };
+        assert_eq!(read(DAN, &carols, &inputs, &both), NotFound);
+        let one = Ctx {
+            blocked: vec![(DAN, CAROL)],
+            inactive: vec![],
+        };
+        assert_eq!(read(DAN, &carols, &inputs, &one), Blocked);
+        // Carol blocked by Alice is out for everyone: a third party's own
+        // block with Carol doesn't lift that and show a notice.
+        let owner_blocks = Ctx {
+            blocked: vec![(DAN, CAROL), (ALICE, CAROL)],
+            inactive: vec![],
+        };
+        assert_eq!(read(DAN, &carols, &inputs, &owner_blocks), NotFound);
+        // Signed out, a rules record, and an approval: notFound.
+        assert_eq!(private_read(None, &alices, None, &inputs, &ab), NotFound);
+        let rules_uri = space.record(ALICE, PRIVATE_RULES, "self").unwrap();
+        assert_eq!(read(BOB, &rules_uri, &inputs, &ab), NotFound);
+        assert_eq!(read(ALICE, &rules_uri, &inputs, &OK), NotFound);
+        let approval = space
+            .record(ALICE, PRIVATE_APPROVAL, "3mbpaaaaaaa2g")
+            .unwrap();
+        assert_eq!(read(BOB, &approval, &inputs, &ab), NotFound);
     }
 
     fn sref(uri: &str) -> Value {

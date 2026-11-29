@@ -101,7 +101,7 @@ A follower can't delete the owner's approval, so it unfollows at the app: `tools
 - **Departures:** `listRequests`, on a call without a cursor, gives `departures`, `[{did, approvals: [rkey]}]`, from `departed_approvals`: the owner's approvals that no longer count. The owner's client deletes exactly those keys, never an account's other approvals, so a newer approval races nothing. A listed key never counts again, so deleting it is always safe. The owner sees no notice beyond its follower list (its approvals minus the departures) getting shorter.
 - **`following`** on `getAccess`, `requestFollow` and `unfollow` is true only when the caller is allowed and passes `#approvedFollowers` in the owner's rules. Clients show "Following" and "Unfollow" only then. `requestFollow` takes a request from any caller that isn't following, even one the owner's other rules admit.
 - **The other rules are untouched.** An account the owner also admits by `#following`, `#mutuals` or `#list` still sees the posts after unfollowing (`allowed`, `following` false). Otherwise its replies, likes and reposts in the space hide, as on a removal; the client says so first. If the client also wrote a public or hidden follow of the account, "Unfollow" deletes it too.
-- **Blocks:** a publicly blocked account may unfollow, though it can't request. A hidden-blocked account's unfollow is recorded like anyone's and answered as a blocked caller (`none`); its departure is listed to the owner, though its requests never are.
+- **Blocks:** a publicly blocked account may unfollow, though it can't request. A hidden-blocked account's unfollow is recorded like anyone's and answered `blocked`; its departure is listed to the owner. It can't request either (`BlockedByActor`).
 
 ### Accounts made private before approvals
 
@@ -172,7 +172,7 @@ A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for 
 - **`tools.umbrae.private.register`** (the owner): the app records that the account is private here and syncs the private space with its own attestation, registering for notifications. That sync carries the rules and the approvals; the app renews it itself, so it needs nothing more from the owner.
 - **`tools.umbrae.private.unregister`** (the owner): the app discards everything it holds for the account and stops answering for its space.
 - **With no current private-space state,** `#approvedFollowers` admits nobody.
-- **Follow requests:** `requestFollow {actor}` (refused for publicly blocked accounts; one from a hidden-blocked account is accepted as from anyone, never listed to the owner, and `getAccess` answers `requested`), `withdrawRequest {actor}`, `unfollow {actor}` (see [Unfollowing](#unfollowing)), `listRequests` (the owner only, with its departures) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` or `none`, and `following`. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
+- **Follow requests:** `requestFollow {actor}` (refused with `NotAllowed` for a public block either way, and with `BlockedByActor` for an account the owner hidden-blocks, storing nothing), `withdrawRequest {actor}`, `unfollow {actor}` (see [Unfollowing](#unfollowing)), `listRequests` (the owner only, with its departures) and `getAccess {actor}`, which returns `owner`, `allowed`, `requested` (only for a real pending request), `blocked` (the owner hidden-blocks the caller, ahead of any request) or `none`, and `following`. A request taken before a hidden block is never listed to the owner. The owner approves with an approval record and refuses by dismissing. The app drops a request once it sees an approval.
 - **Unfollows** are the app's own state, kept as durably as requests, with the first sightings they need, in the same store and transaction.
 - **The profile:** the private space's app is the owner's serving app, which already reads the profile space. If an owner ever splits the two, the profile-delegation grant applies, and `allowedApps` must list the app.
 
@@ -186,16 +186,23 @@ A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for 
 
 ### Reading
 
-Called at the serving app with `atproto-proxy` and service auth (`iss` the viewer, `lxm` the method). Each applies the rules for the viewer, and shows `tools.umbrae.community.defs#unavailablePost` where a referenced post isn't visible.
+Called at the serving app with `atproto-proxy` and service auth (`iss` the viewer, `lxm` the method). Each applies the rules for the viewer, and shows `tools.umbrae.community.defs#unavailablePost` where a referenced post isn't visible, or `#blockedPost` where only a block hides it.
 
 | Method | Params | Returns |
 |---|---|---|
-| `tools.umbrae.private.listRecords` | `actor`, `collection`, `cursor?` | the owner's records in one collection, newest first |
-| `tools.umbrae.private.getRecords` | `uris` (either form, up to 25) | the records, or `notFound` for each one missing or not allowed |
-| `tools.umbrae.private.listInteractions` | `subject`, `collection?`, `cursor?` | replies, likes, reposts and quotes of one record, in-boundary and public |
+| `tools.umbrae.private.listRecords` | `actor`, `collection`, `cursor?` | the owner's records in one collection, newest first; `BlockedByActor` or `BlockedActor` for a block either way with the owner |
+| `tools.umbrae.private.getRecords` | `uris` (either form, up to 25) | the records, `#blockedPost` where only a block hides one, or `notFound` for each one missing or not allowed |
+| `tools.umbrae.private.listInteractions` | `subject`, `collection?`, `cursor?` | replies, likes, reposts and quotes of one record, in-boundary and public; the block notices for replies and quotes in `blocked` |
 | `tools.umbrae.private.getBlob` | `actor`, `cid` | a blob that a record the viewer may see refers to |
 
 Records come raw, as `{uri, cid, author, value}`, for the viewer's own app or client to render. The surface serves the five native collections only. Rules and approvals go to the owner alone, through its own reads, and `getRecords` answers `notFound` for them.
+
+**Block notices.** The app decides each held record with `private_read(viewer, uri, rules, inputs, ctx)`, with hidden blocks folded into `ctx`:
+- **Shown:** the viewer passes the rules, the record counts (`interaction_counts`), and no block or list block runs either way between the viewer and its author.
+- **Blocked:** a block either way between the viewer and the record's author, hidden or public, is the only thing hiding it: lifting that one block would show it. `getRecords` answers `tools.umbrae.community.defs#blockedPost`; `listInteractions` lists replies and quotes in `blocked` and leaves likes and reposts out, as Bluesky does.
+- **Not found:** anything else, so a notice never confirms a record the viewer couldn't see anyway. A third party never gets a notice for someone else's block.
+
+`listRecords`, whose records are all the owner's, answers a block either way with the owner as `app.bsky.feed.getAuthorFeed` does: `BlockedByActor` or `BlockedActor`.
 
 ## Public face
 
