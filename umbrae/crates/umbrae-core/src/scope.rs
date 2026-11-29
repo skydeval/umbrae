@@ -517,6 +517,22 @@ mod tests {
         assert!(SpacePermission::parse("space").is_none());
     }
 
+    /// The "all of Umbrae in one consent" scopes in clients-and-apps.md.
+    #[test]
+    fn umbrae_wildcard_scopes_parse_and_round_trip() {
+        for s in [
+            "space:tools.umbrae.space?collection=*&manage=create&manage=update&manage=delete",
+            "space:tools.umbrae.space?authority=*&collection=*",
+            "space:tools.umbrae.private?collection=*&manage=create&manage=update&manage=delete",
+            "space:tools.umbrae.private?authority=*&collection=*",
+            "space:tools.umbrae.listSpace?collection=*&manage=create&manage=update&manage=delete",
+            "space:tools.umbrae.listSpace?authority=*&action=read",
+        ] {
+            let p = SpacePermission::parse(s).unwrap_or_else(|| panic!("parse {s}"));
+            assert_eq!(p.to_string(), s, "round trip");
+        }
+    }
+
     #[test]
     fn parses_full_scope_and_round_trips() {
         let input = "space:com.atmoboards.forum?authority=did:plc:abc123xyz&skey=default&collection=com.atmoboards.thread&action=create";

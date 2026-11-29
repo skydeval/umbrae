@@ -23,6 +23,17 @@
 | replying, liking, reposting and quoting in others' private spaces | `space:tools.umbrae.private?authority=*&collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.feed.like&collection=app.bsky.feed.postgate` |
 | a labeler writing and deleting in-space labels in others' spaces (not yet checked against a PDS) | `space:tools.umbrae.space?authority=*&collection=com.atproto.label.record&action=create&action=delete` |
 
+**All of Umbrae in one consent.** A client that wants every Umbrae permission at once, including collections added later to these space types, can ask for these six instead of the rows above. Every write still passes each space's own policy.
+
+| Use | Scope |
+|---|---|
+| everything in the user's own Umbrae spaces (groups, only-me, followers, profile, blocks, everyone, community) | `space:tools.umbrae.space?collection=*&manage=create&manage=update&manage=delete` |
+| reading and writing in others' Umbrae spaces (replies, likes, reposts, quotes, opt-outs) | `space:tools.umbrae.space?authority=*&collection=*` |
+| the user's own private space | `space:tools.umbrae.private?collection=*&manage=create&manage=update&manage=delete` |
+| interacting in others' private spaces | `space:tools.umbrae.private?authority=*&collection=*` |
+| the user's own shared lists | `space:tools.umbrae.listSpace?collection=*&manage=create&manage=update&manage=delete` |
+| reading lists the user subscribes to | `space:tools.umbrae.listSpace?authority=*&action=read` |
+
 `manage=create` covers `createSpace`, `manage=update` covers `putMembers`, `removeMembers` and `updateSpace`, and `manage=delete` covers `deleteSpace`.
 
 A community space is only ever read by its author and the community's app, so no client asks for `authority=*` on one: members read communities through the app.
