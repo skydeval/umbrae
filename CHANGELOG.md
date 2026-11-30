@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.12] - 2026-11-30
+
+### Changed
+- `tools.umbrae.private.listNotifications` and `getUnreadCount`: an app that holds the caller's mute subscriptions may leave muted accounts out, in both alike, so the unread count matches what the client shows. Description text only.
+
 ## [0.10.11] - 2026-11-30
 
 Notifications for private accounts. In-boundary replies, likes, reposts, quotes and mentions never reach a public AppView, so the serving app reports them itself, with follow requests and approvals, mirroring `app.bsky.notification`.
@@ -497,7 +502,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.11...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.12...HEAD
+[0.10.12]: https://github.com/skydeval/umbrae/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/skydeval/umbrae/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/skydeval/umbrae/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/skydeval/umbrae/compare/v0.10.8...v0.10.9

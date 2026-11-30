@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "How many of the caller's notifications at this app are unread: those tools.umbrae.private.listNotifications would give, all reasons, with isRead false. It counts items from accounts the client mutes; a client that needs an exact badge counts unread items from listNotifications after its own filters. Served and authenticated as tools.umbrae.private.listNotifications.",
+      "description": "How many of the caller's notifications at this app are unread: those tools.umbrae.private.listNotifications would give, all reasons, with isRead false. An app that holds the caller's mute subscriptions may leave muted accounts out, as long as it does the same in listNotifications. Otherwise the count includes them, and a client that needs an exact badge counts unread items from listNotifications after its own filters. Served and authenticated as tools.umbrae.private.listNotifications.",
       "output": {
         "encoding": "application/json",
         "schema": {

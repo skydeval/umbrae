@@ -307,7 +307,7 @@ So **a mention notifies only accounts the space's owner admits**, and nothing re
   - the apps in the declarations of accounts that follow it publicly.
 - **Merging:** it merges these with `app.bsky.notification.listNotifications` by `indexedAt`, sums the counts, and dedups by `(uri or author, reason)` while an owner changes app.
 - **`updateSeen`:** it sends the same `seenAt` to each app. It does so first at an app that returns no `seenAt`, or everything there shows unread.
-- **Its own filters:** it applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. `getUnreadCount` still counts those, so a client wanting an exact badge counts from the list.
+- **Its own filters:** it applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. An app that holds the caller's mute subscriptions may apply them as well, in `listNotifications` and `getUnreadCount` alike. Otherwise `getUnreadCount` still counts muted items, so a client wanting an exact badge counts from the list.
 - **Gates:** they're the client's, as on the rest of the read surface. A reply or quote the gates refuse still notifies.
 
 ## Public face
