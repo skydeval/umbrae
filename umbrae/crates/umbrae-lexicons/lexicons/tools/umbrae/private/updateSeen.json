@@ -1,0 +1,33 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.updateSeen",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Set the caller's seenAt at this app, to the millisecond. It only moves forward: an earlier value leaves it as it is. A value later than the app's clock is taken as now. A client sends the same seenAt to every app it polls and to app.bsky.notification.updateSeen. Served and authenticated as tools.umbrae.private.listNotifications (lxm this method).",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "seenAt"
+          ],
+          "properties": {
+            "seenAt": {
+              "type": "string",
+              "format": "datetime"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [],
+          "properties": {}
+        }
+      }
+    }
+  }
+}

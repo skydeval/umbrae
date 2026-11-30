@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-11-30
+
+Notifications for private accounts. In-boundary replies, likes, reposts, quotes and mentions never reach a public AppView, so the serving app reports them itself, with follow requests and approvals, mirroring `app.bsky.notification`.
+
+### Added
+- `tools.umbrae.private.listNotifications {limit?, cursor?, reasons?}` (`PRIVATE_LIST_NOTIFICATIONS`) → `{notifications: [#notification], cursor?, seenAt?}`, newest first. `#notification` is `{uri?, cid?, author {did}, reason, reasonSubject?, record?, isRead, indexedAt}`:
+  - **Record-based reasons** (`mention`, `reply`, `quote`, `like`, `repost`) carry `uri`, `cid` and the raw `record`. Each goes only to an account that `getRecords` would show the record to now, under its space's rules. So a mention notifies only accounts the space's owner admits.
+  - **`follow-request`** goes to the owner, with the requester as `author`. **`follow-approved`** goes to the follower once its request is approved, with the owner as `author`. Neither carries a `uri`, `cid` or `record`.
+  - **One notification per record and recipient:** `reply` (to the parent's and the root's authors) over `quote` over `mention`.
+  - **`reasonSubject`** gives where the subject lives now, an owner's post that moved back out included.
+  - **Live checks on every page:** rules, blocks either way, takedowns and inactive authors. An account that loses access loses every notification from that space.
+  - **Order:** by `(indexedAt, uri or author)`. `indexedAt` is `sort_at(createdAt, firstSeen)`, so moving a history in brings nothing up as new.
+  - **Cursor:** only a position, present exactly on a full page.
+- `tools.umbrae.private.getUnreadCount` (`PRIVATE_GET_UNREAD_COUNT`) → `{count}`, and `tools.umbrae.private.updateSeen {seenAt}` (`PRIVATE_UPDATE_SEEN`) → `{}`. `seenAt` only moves forward and never past the app's clock.
+- **Read or unread** is decided by the app's own clock: a notification is unread when the app first saw it after `seenAt` and its `createdAt` is less than an hour before `seenAt`. So a record that syncs late stays unread.
+- `umbrae::private`: `NotifyReason`, `NotifyTarget`, `notify_targets`, `mentions`, `current_subject`, `notification_shown`, `follow_request_shown`, `follow_approved_shown`, `is_read`, `NOTIFY_READ_GRACE_MS`, `advance_seen` and `parse_datetime_ms`.
+- Interop coverage on both PDSes, at the stand-in app, from its own syncs, follow rows and public-graph index:
+  - Erin, approved after asking, gets one `follow-approved` from Alice; Bob, approved unasked earlier, gets none;
+  - Alice's post mentioning Erin (admitted) and Carol (not) notifies Erin alone, though the held post names Carol;
+  - her reply to Erin's reply, and her like of it, reach Erin with `reasonSubject` her reply. Bob, who lost access, gets nothing for Alice's held reply to him;
+  - `updateSeen` refuses a non-datetime, doesn't move back, and zeroes the count;
+  - a post dated before `seenAt` but synced after it stays unread;
+  - pages of 1 join to the whole, and `reasons` filters;
+  - Carol's request reaches Alice and goes once approved. Carol then gets `follow-approved` and the earlier mention, and loses both when the approval goes;
+  - Erin's public block of Alice empties her notifications until lifted;
+  - after Alice goes public, an in-space reply naming her post's old `at:space` address still notifies her, with the post's public form.
+
+### Changed
+- Docs: private-accounts.md has notifications: who gets each reason, the live check, read and `seenAt`, order and cursor, which apps a client polls, and the client's part. Lexicons are republished with this release.
+
 ## [0.10.10] - 2026-11-30
 
 Private posts in a Following feed. With one call per serving app, a client can show the private accounts the caller follows, instead of reading each account's declaration and calling `listRecords` once per account.
@@ -467,7 +497,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.10...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.11...HEAD
+[0.10.11]: https://github.com/skydeval/umbrae/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/skydeval/umbrae/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/skydeval/umbrae/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/skydeval/umbrae/compare/v0.10.7...v0.10.8

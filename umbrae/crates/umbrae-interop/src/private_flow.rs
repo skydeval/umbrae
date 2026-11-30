@@ -36,9 +36,11 @@ use std::time::Duration;
 use umbrae::access::{hidden_blocks, hidden_relationship};
 use umbrae::placement::{leaks_hidden, like_space, reply_space};
 use umbrae::private::{
-    approved_followers, approved_followers_since, can_view_private, datetime_ms,
-    departed_approvals, feeds, going_public_value, interaction_counts, private_following,
-    private_read, sort_at, stays_private, PrivateInputs, PrivateRead, Unfollowed,
+    advance_seen, approved_followers, approved_followers_since, can_view_private, current_subject,
+    datetime_ms, departed_approvals, feeds, follow_approved_shown, follow_request_shown,
+    going_public_value, interaction_counts, is_read, notification_shown, notify_targets,
+    parse_datetime_ms, private_following, private_read, sort_at, stays_private, NotifyReason,
+    PrivateInputs, PrivateRead, Unfollowed,
 };
 use umbrae::space::{blocks_space, check_private_policy, private_space, private_uri, public_uri};
 use umbrae::{Tri, ViewContext, PRIVATE_SPACE_TYPE};
@@ -96,6 +98,15 @@ static PUBLIC_BLOCKS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::n
 /// The app's wall clock (Unix ms) at its first sighting of each record, by
 /// URI: `firstSeen` for `sortAt`, apart from the order of events.
 static FIRST_SEEN_MS: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+/// The CID of each record of the app's last sync, by URI.
+static HELD_CIDS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+/// The follow rows for notifications, one per account, by wall clock (Unix
+/// ms): when the app took each pending request, and when it dropped a
+/// request because an approval of its account counted.
+static REQUEST_AT: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+static APPROVED_AT: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+/// Each caller's `seenAt` (Unix ms), from `updateSeen`.
+static SEEN_AT: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -585,9 +596,29 @@ fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
         held.iter().map(|(u, v, s)| (u, v, *s)),
         &UNFOLLOWS.lock().unwrap(),
     );
+    *HELD_CIDS.lock().unwrap() = s
+        .repos
+        .iter()
+        .flat_map(|(did, rs)| {
+            rs.iter().filter_map(|r| {
+                space
+                    .record(did, &r.collection, &r.rkey)
+                    .ok()
+                    .map(|u| (u.to_string(), r.cid.to_string()))
+            })
+        })
+        .collect();
     *ALLOWED.lock().unwrap() = set.clone();
     *HELD.lock().unwrap() = held;
-    REQUESTS.lock().unwrap().retain(|d| !set.contains(d));
+    // A request dropped because its account's approval now counts is a
+    // follow-approved row, replacing any older one.
+    let mut requests = REQUESTS.lock().unwrap();
+    for d in requests.iter().filter(|d| set.contains(*d)) {
+        APPROVED_AT.lock().unwrap().insert(d.clone(), wall);
+        REQUEST_AT.lock().unwrap().remove(d);
+    }
+    requests.retain(|d| !set.contains(d));
+    drop(requests);
     set
 }
 
@@ -615,7 +646,14 @@ fn request_follow(owner: &str, caller: &str) -> Result<(&'static str, bool), &'s
         return Err("BlockedByActor");
     }
     if !following(owner, caller) {
-        REQUESTS.lock().unwrap().insert(caller.to_owned());
+        // A new request is a new follow-request row; asking again while
+        // pending keeps its time.
+        if REQUESTS.lock().unwrap().insert(caller.to_owned()) {
+            REQUEST_AT
+                .lock()
+                .unwrap()
+                .insert(caller.to_owned(), now_ms());
+        }
         let key = (owner.to_owned(), caller.to_owned());
         let mut u = UNFOLLOWS.lock().unwrap();
         if u.contains_key(&key) {
@@ -671,6 +709,7 @@ fn get_relationships(
 /// account that had unfollowed is standing again.
 fn withdraw_request(space: &SpaceRef, caller: &str) {
     if REQUESTS.lock().unwrap().remove(caller) {
+        REQUEST_AT.lock().unwrap().remove(caller);
         let key = (space.authority().to_owned(), caller.to_owned());
         let mut u = UNFOLLOWS.lock().unwrap();
         if u.contains_key(&key) {
@@ -897,6 +936,173 @@ fn get_timeline(
             .collect(),
         next,
     ))
+}
+
+/// One of a caller's notifications at the stand-in, before paging:
+/// `(indexedAt ms, key, reason, the #notification object)`.
+type Notif = (i64, String, &'static str, Value);
+
+fn target_string(t: &Target) -> String {
+    match t {
+        Target::Hidden(u) => u.to_string(),
+        Target::Public(p) => p.to_string(),
+    }
+}
+
+/// Every notification of `caller` at the stand-in, from the records of its
+/// last sync and its follow rows, each checked live: record-based ones by
+/// `notify_targets`, `notification_shown` and the subject where it lives
+/// now (`current_subject`); the owner's follow requests by
+/// `follow_request_shown`; the follower's approval by
+/// `follow_approved_shown`. Read or not by `is_read`, against the caller's
+/// `seenAt`. Ordered by `(indexedAt, key)`, descending.
+fn notifications(space: &SpaceRef, caller: &str) -> Vec<Notif> {
+    let rules = RULES.lock().unwrap().clone();
+    let held = HELD.lock().unwrap().clone();
+    let cids = HELD_CIDS.lock().unwrap().clone();
+    let first = FIRST_SEEN_MS.lock().unwrap().clone();
+    let seen = SEEN_AT.lock().unwrap().get(caller).copied();
+    let owner = space.authority();
+    let is_held = |u: &SpaceRecordUri| held.iter().any(|(h, _, _)| h == u);
+    let mut out: Vec<Notif> = Vec::new();
+    for (u, v, _) in &held {
+        if u.space() != space {
+            continue;
+        }
+        for t in notify_targets(u, v) {
+            if t.recipient != caller
+                || !notification_shown(caller, u, rules.as_ref(), &AppInputs, &AppCtx)
+            {
+                continue;
+            }
+            let subject = match &t.reason_subject {
+                None => None,
+                Some(s) => match current_subject(space, s, is_held) {
+                    Some(Target::Hidden(h)) => {
+                        if private_read(Some(caller), &h, rules.as_ref(), &AppInputs, &AppCtx)
+                            != PrivateRead::Shown
+                        {
+                            continue;
+                        }
+                        Some(Target::Hidden(h))
+                    }
+                    Some(p) => Some(p),
+                    None => continue,
+                },
+            };
+            let created = match v.get("createdAt") {
+                Some(umbrae_core::drisl::Value::Text(c)) => c.as_str(),
+                _ => "",
+            };
+            let seen_first = first.get(&u.to_string()).copied().unwrap_or_else(now_ms);
+            let at = sort_at(created, seen_first);
+            let read = is_read(parse_datetime_ms(created), seen_first, seen);
+            let mut n = json!({
+                "uri": u.to_string(),
+                "cid": cids.get(&u.to_string()).cloned().unwrap_or_default(),
+                "author": { "did": u.author() },
+                "reason": t.reason.as_str(),
+                "record": lexjson::to_json(&umbrae_core::drisl::Value::Map(v.clone())),
+                "isRead": read,
+                "indexedAt": datetime_ms(at),
+            });
+            if let Some(s) = &subject {
+                n["reasonSubject"] = json!(target_string(s));
+            }
+            out.push((at, u.to_string(), t.reason.as_str(), n));
+        }
+    }
+    let follow = |reason: NotifyReason, author: &str, at: i64| -> Notif {
+        (
+            at,
+            format!("{}:{author}", reason.as_str()),
+            reason.as_str(),
+            json!({
+                "author": { "did": author },
+                "reason": reason.as_str(),
+                "isRead": is_read(Some(at), at, seen),
+                "indexedAt": datetime_ms(at),
+            }),
+        )
+    };
+    if caller == owner {
+        let requests = REQUESTS.lock().unwrap().clone();
+        let times = REQUEST_AT.lock().unwrap().clone();
+        for r in requests {
+            if follow_request_shown(owner, &r, &AppInputs, &AppCtx) {
+                let at = times.get(&r).copied().unwrap_or_else(now_ms);
+                out.push(follow(NotifyReason::FollowRequest, &r, at));
+            }
+        }
+    }
+    let approved = APPROVED_AT.lock().unwrap().get(caller).copied();
+    if let Some(at) = approved {
+        if follow_approved_shown(caller, owner, rules.as_ref(), &AppInputs, &AppCtx) {
+            out.push(follow(NotifyReason::FollowApproved, owner, at));
+        }
+    }
+    out.sort_by(|a, b| (b.0, &b.1).cmp(&(a.0, &a.1)));
+    out
+}
+
+/// `(notifications, cursor, seenAt)`, as `listNotifications` answers.
+type NotifPage = (Vec<Value>, Option<String>, Option<String>);
+
+/// The stand-in's `listNotifications {limit?, cursor?, reasons?}` for
+/// `caller`: a page of [`notifications`], filtered to `reasons` when given
+/// (an unknown one matches nothing); the cursor is the last returned
+/// item's position, present exactly on a full page; `InvalidRequest` for a
+/// malformed cursor or a limit outside 1 to 100.
+fn list_notifications(
+    space: &SpaceRef,
+    caller: &str,
+    limit: Option<i64>,
+    cursor: Option<&str>,
+    reasons: Option<&[&str]>,
+) -> Result<NotifPage, &'static str> {
+    let limit = limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err("InvalidRequest");
+    }
+    let after = match cursor {
+        Some(c) => Some(decode_cursor(c).ok_or("InvalidRequest")?),
+        None => None,
+    };
+    let page: Vec<Notif> = notifications(space, caller)
+        .into_iter()
+        .filter(|(_, _, r, _)| reasons.is_none_or(|rs| rs.contains(r)))
+        .filter(|(at, k, _, _)| after.as_ref().is_none_or(|(ca, ck)| (*at, k) < (*ca, ck)))
+        .take(limit as usize)
+        .collect();
+    let next = page
+        .last()
+        .filter(|_| page.len() == limit as usize)
+        .map(|(at, k, _, _)| encode_cursor(*at, k));
+    let seen = SEEN_AT
+        .lock()
+        .unwrap()
+        .get(caller)
+        .map(|ms| datetime_ms(*ms));
+    Ok((page.into_iter().map(|n| n.3).collect(), next, seen))
+}
+
+/// The stand-in's `getUnreadCount` for `caller`.
+fn get_unread_count(space: &SpaceRef, caller: &str) -> usize {
+    notifications(space, caller)
+        .iter()
+        .filter(|n| n.3["isRead"] == false)
+        .count()
+}
+
+/// The stand-in's `updateSeen {seenAt}` for `caller`: forward only, never
+/// past the app's clock; `InvalidRequest` for a value that isn't a
+/// datetime.
+fn update_seen(caller: &str, seen_at: &str) -> Result<(), &'static str> {
+    let asked = parse_datetime_ms(seen_at).ok_or("InvalidRequest")?;
+    let mut seen = SEEN_AT.lock().unwrap();
+    let stored = seen.get(caller).copied();
+    seen.insert(caller.to_owned(), advance_seen(stored, asked, now_ms()));
+    Ok(())
 }
 
 /// The notifications since `n` reporting a write to `repo`'s repo, waiting
@@ -2088,6 +2294,16 @@ pub(crate) fn run(
         (a1, &bob_uri, &b_reply_cid, rp, p1),
     )?;
 
+    notification_checks(
+        pds,
+        dir,
+        &space,
+        &app_client,
+        report,
+        [&alice, &bob, &carol, &erin],
+        (a1, w3, &pref),
+    )?;
+
     // ---- A public record naming the private URI: the PDS can't stop it,
     // and a client's leak check refuses to write one.
     let public_reply = json!({ "$type": BSKY_POST, "text": "public reply to a private post", "createdAt": CREATED, "reply": { "root": pref, "parent": pref } });
@@ -2197,6 +2413,52 @@ pub(crate) fn run(
             Ok(format!("{} back, {} stay", back_keys.len(), stay.len()))
         } else {
             Err(format!("{} / {}; refused {refused:?}; stay {stay:?}; p1 {p1_back}; blob {}", show(&pc), show(&sd), pub_blob.status))
+        },
+    );
+
+    // ---- After going public, the app still serves in-boundary activity.
+    // Erin, still approved, replies inside to Alice's post by its old
+    // at:space address, which the app no longer holds: Alice is notified,
+    // with the post where it lives now, its public form.
+    let gp_k = "3mbpaaaaaaa5f";
+    let gp = space_writes(
+        pds,
+        &erin,
+        &space,
+        vec![screate(
+            BSKY_POST,
+            gp_k,
+            &json!({ "$type": BSKY_POST, "text": "after going public", "createdAt": CREATED, "reply": { "root": pref, "parent": pref } }),
+        )],
+        None,
+    )?;
+    settle();
+    learn_approvals(&space, &app_sync(pds, dir, &space, &app_client, false)?);
+    let gp_uri = space
+        .record(&erin.did, BSKY_POST, gp_k)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let p1_held = HELD.lock().unwrap().iter().any(|(u, _, _)| *u == priv_p1);
+    let alice_gp = list_notifications(&space, &alice.did, Some(100), None, None);
+    let hit = alice_gp.as_ref().ok().and_then(|(ns, _, _)| {
+        ns.iter()
+            .find(|n| n["uri"].as_str() == Some(gp_uri.as_str()))
+            .cloned()
+    });
+    report.check(
+        "private notifications: after Alice goes public, Erin's in-space reply naming her post's old at:space address (no longer held) still notifies Alice, as a reply whose reasonSubject is the post's public form",
+        match &hit {
+            Some(n)
+                if gp.status == 200
+                    && !p1_held
+                    && n["reason"] == "reply"
+                    && n["author"]["did"] == erin.did.as_str()
+                    && n["reasonSubject"].as_str() == Some(p1_uri.as_str())
+                    && n["isRead"] == false =>
+            {
+                Ok(format!("reasonSubject {}", n["reasonSubject"]))
+            }
+            _ => Err(format!("{}; p1 held {p1_held}; {alice_gp:?}", show(&gp))),
         },
     );
 
@@ -2674,6 +2936,387 @@ fn timeline_checks(
                 Ok(format!("{} item(s)", i.len()))
             }
             other => Err(format!("{other:?}; rules {restored:?}; graph empty {graph_empty}")),
+        },
+    );
+    Ok(())
+}
+
+/// Private notifications at the stand-in app, from its own syncs of
+/// Alice's space, its follow rows and the public graph it indexes. Erin is
+/// an approved follower who asked (so she holds a follow-approved row);
+/// Bob lost access; Carol is outside. Everything written is removed at the
+/// end, so the flow after runs as before.
+fn notification_checks(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    space: &SpaceRef,
+    app_client: &Client,
+    report: &mut Report,
+    [alice, bob, carol, erin]: [&Account; 4],
+    (a1, w3, pref): (&str, &str, &Value),
+) -> Result<(), String> {
+    let dids = [
+        alice.did.as_str(),
+        bob.did.as_str(),
+        carol.did.as_str(),
+        erin.did.as_str(),
+    ];
+    let learn = || -> Result<(), String> {
+        let s = app_sync(pds, dir, space, app_client, false)?;
+        learn_approvals(space, &s);
+        learn_rules(space, &s);
+        index_public(pds, &dids)
+    };
+    let all = |who: &Account| -> Result<NotifPage, String> {
+        list_notifications(space, &who.did, Some(100), None, None).map_err(str::to_owned)
+    };
+    let of = |page: &NotifPage, reason: &str| -> Vec<Value> {
+        page.0
+            .iter()
+            .filter(|n| n["reason"] == reason)
+            .cloned()
+            .collect()
+    };
+    let ms = |n: &Value| parse_datetime_ms(n["indexedAt"].as_str().unwrap_or_default());
+    let record_less =
+        |n: &Value| n.get("uri").is_none() && n.get("cid").is_none() && n.get("record").is_none();
+    learn()?;
+    SEEN_AT.lock().unwrap().clear();
+
+    // Erin asked and Alice approved her: one follow-approved, from Alice,
+    // with no uri, cid or record, unread with no seenAt; Bob, approved
+    // unasked earlier, has no row.
+    let erin0 = all(erin)?;
+    let fa = of(&erin0, "follow-approved");
+    let row = APPROVED_AT.lock().unwrap().get(&erin.did).copied();
+    let bob_row = APPROVED_AT.lock().unwrap().contains_key(&bob.did);
+    report.check(
+        "private notifications: Erin, approved after asking, has exactly one follow-approved, authored by Alice, with no uri, cid or record, unread (no seenAt stored, none returned), at the time the app saw the approval; the unread count is 1; Bob, approved without asking, has no follow-approved row",
+        if erin0.0.len() == 1
+            && fa.len() == 1
+            && fa[0]["author"]["did"] == alice.did.as_str()
+            && record_less(&fa[0])
+            && fa[0]["isRead"] == false
+            && row.is_some()
+            && ms(&fa[0]) == row
+            && erin0.2.is_none()
+            && get_unread_count(space, &erin.did) == 1
+            && following(&alice.did, &erin.did)
+            && !bob_row
+        {
+            Ok(format!("{}", fa[0]))
+        } else {
+            Err(format!("{erin0:?}; row {row:?}; bob row {bob_row}"))
+        },
+    );
+
+    // updateSeen: a value that isn't a datetime is refused; now is stored;
+    // an older one doesn't move it back. Everything reads as read.
+    let seen_ms = now_ms();
+    let seen_at = datetime_ms(seen_ms);
+    let bad = update_seen(&erin.did, "not a datetime");
+    let set = update_seen(&erin.did, &seen_at);
+    let older = update_seen(&erin.did, &datetime_ms(seen_ms - 3_600_000));
+    let erin1 = all(erin)?;
+    report.check(
+        "private notifications: updateSeen refuses a value that isn't a datetime, stores now, and an older seenAt leaves it; listNotifications returns that seenAt with every item read, and the unread count is 0",
+        if bad == Err("InvalidRequest")
+            && set.is_ok()
+            && older.is_ok()
+            && erin1.2.as_deref() == Some(seen_at.as_str())
+            && !erin1.0.is_empty()
+            && erin1.0.iter().all(|n| n["isRead"] == true)
+            && get_unread_count(space, &erin.did) == 0
+        {
+            Ok(format!("seenAt {seen_at}"))
+        } else {
+            Err(format!("{bad:?} {set:?} {older:?}; {erin1:?}"))
+        },
+    );
+
+    // Alice writes, a moment later: a post dated five minutes before
+    // Erin's seenAt (it reaches the app only now) mentioning Erin, who's
+    // admitted, and Carol, who isn't; a reply to Erin's reply; a like of it.
+    std::thread::sleep(Duration::from_millis(20));
+    let at = |who: &Account, coll: &str, k: &str| {
+        space
+            .record(&who.did, coll, k)
+            .map(|u| u.to_string())
+            .unwrap_or_default()
+    };
+    let w3_uri = at(erin, BSKY_POST, w3);
+    let w3_cid = HELD_CIDS
+        .lock()
+        .unwrap()
+        .get(&w3_uri)
+        .cloned()
+        .ok_or("Erin's reply isn't held")?;
+    let w3_ref = json!({ "uri": w3_uri, "cid": w3_cid });
+    let (mk, rk, lk) = ("3mbpaaaaaaa5a", "3mbpaaaaaaa5b", "3mbpaaaaaaa5c");
+    let late_at = datetime_ms(seen_ms - 5 * 60_000);
+    let mention = |did: &str, start: i64| {
+        json!({ "index": { "byteStart": start, "byteEnd": start + 2 },
+            "features": [{ "$type": "app.bsky.richtext.facet#mention", "did": did }] })
+    };
+    let mention_post = json!({ "$type": BSKY_POST, "text": "hi @e @c", "createdAt": late_at,
+        "facets": [mention(&erin.did, 3), mention(&carol.did, 6)] });
+    let now_at = datetime_ms(now_ms());
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![
+            screate(BSKY_POST, mk, &mention_post),
+            screate(
+                BSKY_POST,
+                rk,
+                &json!({ "$type": BSKY_POST, "text": "answering erin", "createdAt": now_at,
+                    "reply": { "root": pref, "parent": w3_ref } }),
+            ),
+            screate(
+                BSKY_LIKE,
+                lk,
+                &json!({ "$type": BSKY_LIKE, "subject": w3_ref, "createdAt": now_at }),
+            ),
+        ],
+        None,
+    )?
+    .ok("Alice's mention, reply and like")?;
+    learn()?;
+    let (m_uri, r_uri, l_uri) = (
+        at(alice, BSKY_POST, mk),
+        at(alice, BSKY_POST, rk),
+        at(alice, BSKY_LIKE, lk),
+    );
+    let erin2 = all(erin)?;
+    let one = |reason: &str| {
+        let v = of(&erin2, reason);
+        (v.len() == 1).then(|| v[0].clone())
+    };
+    let cids = HELD_CIDS.lock().unwrap().clone();
+    let full = |n: &Value, uri: &str| {
+        n["uri"] == uri
+            && n["author"]["did"] == alice.did.as_str()
+            && n["cid"]
+                .as_str()
+                .is_some_and(|c| !c.is_empty() && cids.get(uri).map(String::as_str) == Some(c))
+            && n["record"]["$type"].is_string()
+            && n["isRead"] == false
+    };
+    let (m, r, l) = (one("mention"), one("reply"), one("like"));
+    let parts_ok = match (&m, &r, &l) {
+        (Some(m), Some(r), Some(l)) => {
+            full(m, &m_uri)
+                && m.get("reasonSubject").is_none()
+                && m["record"]["text"] == "hi @e @c"
+                && ms(m) == parse_datetime_ms(&late_at)
+                && ms(m) < Some(seen_ms)
+                && full(r, &r_uri)
+                && r["reasonSubject"] == w3_uri.as_str()
+                && r["record"]["text"] == "answering erin"
+                && full(l, &l_uri)
+                && l["reasonSubject"] == w3_uri.as_str()
+        }
+        _ => false,
+    };
+    let ordered = erin2.0.windows(2).all(|w| ms(&w[0]) >= ms(&w[1]));
+    let unread = get_unread_count(space, &erin.did);
+    // The held post names Carol, and Alice's reply to Bob names him: the
+    // app holds both, and only the live check keeps them out.
+    let held = HELD.lock().unwrap().clone();
+    let targets_of = |uri: &str| {
+        held.iter()
+            .find(|(u, _, _)| u.to_string() == uri)
+            .map(|(u, v, _)| {
+                notify_targets(u, v)
+                    .into_iter()
+                    .map(|t| t.recipient)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let names_carol = targets_of(&m_uri).contains(&carol.did);
+    let names_bob = targets_of(&at(alice, BSKY_POST, a1)).contains(&bob.did);
+    let carol2 = all(carol)?;
+    let bob2 = all(bob)?;
+    report.check(
+        "private notifications: Alice's post mentioning Erin (admitted) and Carol (not) notifies Erin alone; her reply to Erin's reply and her like of it notify Erin with reasonSubject Erin's reply; each carries the uri, the synced cid and the raw record; the mention, dated before Erin's seenAt but first seen after it, sits at its createdAt yet is unread; the unread count is 3, and the order is newest first. Carol gets nothing though the held post names her, and Bob, who lost access, nothing for Alice's held reply to him",
+        if parts_ok
+            && erin2.0.len() == 4
+            && ordered
+            && unread == 3
+            && names_carol
+            && names_bob
+            && carol2.0.is_empty()
+            && get_unread_count(space, &carol.did) == 0
+            && bob2.0.is_empty()
+            && get_unread_count(space, &bob.did) == 0
+        {
+            Ok(format!("{} notification(s), {unread} unread", erin2.0.len()))
+        } else {
+            Err(format!("parts {parts_ok}; ordered {ordered}; unread {unread}; names carol {names_carol} bob {names_bob}; erin {erin2:?}; carol {carol2:?}; bob {bob2:?}"))
+        },
+    );
+
+    // Pages of 1 join to the whole, with a cursor exactly on full pages;
+    // reasons filter; a malformed cursor and limits 0 and 101 are refused.
+    let mut joined = Vec::new();
+    let mut c: Option<String> = None;
+    let mut pages_ok = true;
+    for _ in 0..20 {
+        let (page, next, _) = list_notifications(space, &erin.did, Some(1), c.as_deref(), None)
+            .map_err(str::to_owned)?;
+        pages_ok &= next.is_some() == (page.len() == 1);
+        joined.extend(page);
+        c = next;
+        if c.is_none() {
+            break;
+        }
+    }
+    let only = |rs: &[&str]| {
+        list_notifications(space, &erin.did, None, None, Some(rs)).map(|p| {
+            p.0.iter()
+                .map(|n| n["reason"].as_str().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let filtered = (
+        only(&["mention"]),
+        only(&["like", "reply"]),
+        only(&["nope"]),
+    );
+    let refused = (
+        list_notifications(space, &erin.did, None, Some("not a cursor"), None).map(|p| p.0.len()),
+        list_notifications(space, &erin.did, Some(0), None, None).map(|p| p.0.len()),
+        list_notifications(space, &erin.did, Some(101), None, None).map(|p| p.0.len()),
+    );
+    let mut lr = filtered.1.clone().unwrap_or_default();
+    lr.sort();
+    report.check(
+        "private notifications: pages of 1 join to exactly the whole list, with a cursor exactly on full pages; reasons [mention] gives the mention alone, [like, reply] those two, an unknown reason nothing; a malformed cursor and limits 0 and 101 are InvalidRequest",
+        if pages_ok
+            && c.is_none()
+            && joined == erin2.0
+            && filtered.0 == Ok(vec!["mention".to_owned()])
+            && lr == vec!["like".to_owned(), "reply".to_owned()]
+            && filtered.2 == Ok(vec![])
+            && refused == (Err("InvalidRequest"), Err("InvalidRequest"), Err("InvalidRequest"))
+        {
+            Ok(format!("{} joined", joined.len()))
+        } else {
+            Err(format!("pages {pages_ok}; joined {joined:?}; filtered {filtered:?}; refused {refused:?}"))
+        },
+    );
+
+    // Carol asks to follow: Alice, the owner, gets a follow-request authored
+    // by Carol, unread, with no uri, cid or record; Erin doesn't. Alice
+    // approves: the request and its notification go, and Carol gets one
+    // follow-approved from Alice, and now the mention too, admitted later.
+    // The approval removed, Carol has lost access: both go.
+    let asked = request_follow(&alice.did, &carol.did);
+    let alice_req = all(alice)?;
+    let fr = of(&alice_req, "follow-request");
+    let erin_req = of(&all(erin)?, "follow-request");
+    let ck = "3mbpaaaaaaa5d";
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![screate(PRIVATE_APPROVAL, ck, &approval(&carol.did))],
+        None,
+    )?
+    .ok("approve carol")?;
+    learn()?;
+    let alice_after = of(&all(alice)?, "follow-request");
+    let carol_in = all(carol)?;
+    let carol_fa = of(&carol_in, "follow-approved");
+    let carol_m = of(&carol_in, "mention");
+    let carol_following = following(&alice.did, &carol.did);
+    space_writes(pds, alice, space, vec![sdelete(PRIVATE_APPROVAL, ck)], None)?
+        .ok("unapprove carol")?;
+    learn()?;
+    let carol_out = all(carol)?;
+    let row_kept = APPROVED_AT.lock().unwrap().contains_key(&carol.did);
+    report.check(
+        "private notifications: Carol's request gives Alice (the owner) one follow-request authored by Carol, unread, with no uri, cid or record, and Erin none; once Alice approves, the request's notification goes and Carol gets one follow-approved authored by Alice, plus the earlier mention, now that she's admitted; the approval removed, Carol's list and count are empty, the follow-approved row hidden, not deleted",
+        if asked == Ok(("requested", false))
+            && fr.len() == 1
+            && fr[0]["author"]["did"] == carol.did.as_str()
+            && record_less(&fr[0])
+            && fr[0]["isRead"] == false
+            && erin_req.is_empty()
+            && alice_after.is_empty()
+            && carol_following
+            && carol_fa.len() == 1
+            && carol_fa[0]["author"]["did"] == alice.did.as_str()
+            && record_less(&carol_fa[0])
+            && carol_m.len() == 1
+            && carol_m[0]["uri"] == m_uri.as_str()
+            && carol_out.0.is_empty()
+            && get_unread_count(space, &carol.did) == 0
+            && row_kept
+        {
+            Ok(format!("request {}; approved {}", fr[0], carol_fa[0]))
+        } else {
+            Err(format!("{asked:?}; alice {alice_req:?}; erin {erin_req:?}; after {alice_after:?}; carol in {carol_in:?}; out {carol_out:?}; row {row_kept}"))
+        },
+    );
+
+    // A block: Erin blocks Alice publicly, and her notifications and count
+    // are empty; lifted, they're back as they were.
+    let bk = "3mbpaaaaaaa5e";
+    pub_create(
+        pds,
+        erin,
+        BSKY_BLOCK,
+        bk,
+        &json!({ "$type": BSKY_BLOCK, "subject": alice.did, "createdAt": CREATED }),
+    )?;
+    learn()?;
+    let blocked = (all(erin)?, get_unread_count(space, &erin.did));
+    pds.post(
+        "com.atproto.repo.deleteRecord",
+        &json!({ "repo": erin.did, "collection": BSKY_BLOCK, "rkey": bk }),
+        &erin.auth(),
+    )?
+    .ok("deleting the block")?;
+    learn()?;
+    let lifted = all(erin)?;
+    report.check(
+        "private notifications: Erin's public block of Alice empties her notifications and unread count; lifted, the same notifications are back",
+        if blocked.0 .0.is_empty() && blocked.1 == 0 && lifted.0 == erin2.0 {
+            Ok(format!("{} back", lifted.0.len()))
+        } else {
+            Err(format!("blocked {blocked:?}; lifted {lifted:?}"))
+        },
+    );
+
+    // Back as it was: Alice's records go, and seenAt is forgotten.
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![
+            sdelete(BSKY_POST, mk),
+            sdelete(BSKY_POST, rk),
+            sdelete(BSKY_LIKE, lk),
+        ],
+        None,
+    )?
+    .ok("removing the notifications' records")?;
+    learn()?;
+    SEEN_AT.lock().unwrap().clear();
+    let back = all(erin)?;
+    report.check(
+        "private notifications: cleaned up: Erin has only her follow-approved again, still follows, and the public graph the app indexes is empty",
+        if back.0.len() == 1
+            && back.0[0]["reason"] == "follow-approved"
+            && following(&alice.did, &erin.did)
+            && PUBLIC_BLOCKS.lock().unwrap().is_empty()
+        {
+            Ok("clean".into())
+        } else {
+            Err(format!("{back:?}"))
         },
     );
     Ok(())

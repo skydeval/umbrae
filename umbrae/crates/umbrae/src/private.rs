@@ -54,6 +54,15 @@
 //! sort by [`sort_at`], the earlier of `createdAt` and the app's first
 //! sighting, then by URI, newest first.
 //!
+//! `listNotifications` tells an account of the posts, likes and reposts in
+//! the private spaces an app serves that act on its records or mention it
+//! ([`notify_targets`]), each only while [`private_read`] would show the
+//! record to it ([`notification_shown`]), so a mention notifies only
+//! accounts the space's owner admits. Follow requests go to the owner
+//! ([`follow_request_shown`]), and approvals to the follower
+//! ([`follow_approved_shown`]). Read or not is the app's own clock
+//! ([`is_read`]), and `seenAt` only moves forward ([`advance_seen`]).
+//!
 //! Going public moves the owner's records back, except those that must
 //! stay: the rules and approvals, every record by another account, and any owner's record that
 //! names, even through another, a record that stays ([`stays_private`]).
@@ -62,11 +71,12 @@
 
 use crate::access::{Tri, ViewContext};
 use crate::placement::leaks_hidden;
+use crate::space::public_uri;
 use std::collections::{BTreeMap, BTreeSet};
 use umbrae_core::drisl::Value;
-use umbrae_core::uri::{contains_space_uri, SpaceRecordUri, SpaceRef};
+use umbrae_core::uri::{contains_space_uri, is_valid_did, SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
-    validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_LIST,
+    validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_LIST, BSKY_POST,
     PRIVATE_APPROVAL, PRIVATE_COLLECTIONS, PRIVATE_RULES, PRIVATE_SPACE_TYPE, SELF_RKEY,
 };
 
@@ -178,9 +188,13 @@ pub fn feeds(
 /// `createdAt`; a future-dated one at its first sighting. A `createdAt`
 /// that doesn't parse gives the first sighting.
 pub fn sort_at(created_at: &str, first_seen_ms: i64) -> i64 {
-    crate::labeler::parse_datetime_ns(created_at)
-        .and_then(|ns| i64::try_from(ns.div_euclid(1_000_000)).ok())
-        .map_or(first_seen_ms, |c| c.min(first_seen_ms))
+    parse_datetime_ms(created_at).map_or(first_seen_ms, |c| c.min(first_seen_ms))
+}
+
+/// An atproto datetime as Unix milliseconds (UTC), offsets applied and
+/// finer fractions dropped; `None` when it doesn't parse.
+pub fn parse_datetime_ms(s: &str) -> Option<i64> {
+    crate::labeler::parse_datetime_ns(s).and_then(|ns| i64::try_from(ns.div_euclid(1_000_000)).ok())
 }
 
 /// Unix milliseconds as an atproto datetime in UTC, to the millisecond:
@@ -204,6 +218,274 @@ pub fn datetime_ms(ms: i64) -> String {
         rem / 1000 % 60,
         rem % 1000
     )
+}
+
+/// A mention in a post's rich text.
+const MENTION_FEATURE: &str = "app.bsky.richtext.facet#mention";
+
+/// Why `listNotifications` notifies an account: its `reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum NotifyReason {
+    Mention,
+    Reply,
+    Quote,
+    Like,
+    Repost,
+    /// To the owner, for a pending request; the author is the requester.
+    FollowRequest,
+    /// To the follower, once its request was approved; the author is the
+    /// owner.
+    FollowApproved,
+}
+
+impl NotifyReason {
+    /// The `reason` string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NotifyReason::Mention => "mention",
+            NotifyReason::Reply => "reply",
+            NotifyReason::Quote => "quote",
+            NotifyReason::Like => "like",
+            NotifyReason::Repost => "repost",
+            NotifyReason::FollowRequest => "follow-request",
+            NotifyReason::FollowApproved => "follow-approved",
+        }
+    }
+}
+
+/// One account a record in a private space would notify, before the live
+/// check ([`notification_shown`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NotifyTarget {
+    pub recipient: String,
+    pub reason: NotifyReason,
+    /// The recipient's record acted on, as the record names it; the app
+    /// maps it with [`current_subject`]. `None` for a mention.
+    pub reason_subject: Option<Target>,
+}
+
+/// The DIDs a post's rich text mentions (`app.bsky.richtext.facet#mention`
+/// features), valid ones only, each once, in order. Read from the raw
+/// value, since [`PrivateRecord::Post`] carries no facets.
+pub fn mentions(value: &Map) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(Value::Array(facets)) = value.get("facets") else {
+        return out;
+    };
+    let features = facets.iter().filter_map(|f| match f {
+        Value::Map(f) => match f.get("features") {
+            Some(Value::Array(a)) => Some(a),
+            _ => None,
+        },
+        _ => None,
+    });
+    for feature in features.flatten() {
+        let Value::Map(m) = feature else { continue };
+        let is_mention = matches!(m.get("$type"), Some(Value::Text(t)) if t == MENTION_FEATURE);
+        if let (true, Some(Value::Text(did))) = (is_mention, m.get("did")) {
+            if is_valid_did(did) && !out.contains(did) {
+                out.push(did.clone());
+            }
+        }
+    }
+    out
+}
+
+fn target_author(t: &Target) -> &str {
+    match t {
+        Target::Hidden(u) => u.author(),
+        Target::Public(p) => &p.did,
+    }
+}
+
+fn target_collection(t: &Target) -> &str {
+    match t {
+        Target::Hidden(u) => u.collection(),
+        Target::Public(p) => &p.collection,
+    }
+}
+
+/// Who a record in a private space notifies, and why, from the record
+/// alone. Nothing unless it validates as a post, like or repost.
+/// - a like or repost: the subject's author;
+/// - a reply: the parent's author, and the root's author when that's
+///   someone else;
+/// - a quote of an `app.bsky.feed.post`: its author;
+/// - mentions ([`mentions`]): each mentioned account.
+///
+/// One per recipient, `reply` over `quote` over `mention`, and never the
+/// record's own author. Each must still pass [`notification_shown`], so a
+/// mention notifies only accounts the space's owner admits.
+pub fn notify_targets(uri: &SpaceRecordUri, value: &Map) -> Vec<NotifyTarget> {
+    fn add(
+        out: &mut Vec<NotifyTarget>,
+        author: &str,
+        reason: NotifyReason,
+        subject: Option<&Target>,
+        to: &str,
+    ) {
+        if to != author && !out.iter().any(|t| t.recipient == to) {
+            out.push(NotifyTarget {
+                recipient: to.to_owned(),
+                reason,
+                reason_subject: subject.cloned(),
+            });
+        }
+    }
+    let author = uri.author();
+    let mut out = Vec::new();
+    match validate_private_record(uri, value) {
+        Ok(Some(PrivateRecord::Like(s))) => {
+            add(
+                &mut out,
+                author,
+                NotifyReason::Like,
+                Some(&s.target),
+                target_author(&s.target),
+            );
+        }
+        Ok(Some(PrivateRecord::Repost(s))) => {
+            add(
+                &mut out,
+                author,
+                NotifyReason::Repost,
+                Some(&s.target),
+                target_author(&s.target),
+            );
+        }
+        Ok(Some(PrivateRecord::Post(p))) => {
+            if let Some(r) = &p.reply {
+                for t in [&r.parent.target, &r.root.target] {
+                    add(
+                        &mut out,
+                        author,
+                        NotifyReason::Reply,
+                        Some(t),
+                        target_author(t),
+                    );
+                }
+            }
+            if let Some(q) = p
+                .quote
+                .as_ref()
+                .filter(|q| target_collection(&q.target) == BSKY_POST)
+            {
+                add(
+                    &mut out,
+                    author,
+                    NotifyReason::Quote,
+                    Some(&q.target),
+                    target_author(&q.target),
+                );
+            }
+            for did in mentions(value) {
+                add(&mut out, author, NotifyReason::Mention, None, &did);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Where a subject named in private space `space` lives now, both ways:
+/// the owner's public alias of a record held in the space is its `at:space`
+/// form; the owner's `at:space` record that isn't held (moved back out on
+/// going public, or deleted) is its public form; another account's
+/// `at:space` record that isn't held is `None`. Anything else is as named.
+pub fn current_subject(
+    space: &SpaceRef,
+    target: &Target,
+    is_held: impl Fn(&SpaceRecordUri) -> bool,
+) -> Option<Target> {
+    match target {
+        Target::Public(p) if p.did == space.authority() => {
+            match space.record(&p.did, &p.collection, &p.rkey) {
+                Ok(u) if is_held(&u) => Some(Target::Hidden(u)),
+                _ => Some(target.clone()),
+            }
+        }
+        Target::Public(_) => Some(target.clone()),
+        Target::Hidden(u) if is_held(u) => Some(target.clone()),
+        Target::Hidden(u) if u.space() == space => public_uri(u).map(Target::Public),
+        Target::Hidden(_) => None,
+    }
+}
+
+/// Whether a record-based notification of `uri` shows to `recipient` now:
+/// it isn't the author's own, the author is active (the owner included),
+/// and [`private_read`] shows the record to the recipient under its
+/// space's `rules`, so the recipient passes them and no block runs either
+/// way with the author. A recipient outside the rules gets nothing, a
+/// mention included; a block notice is never a notification. The app adds
+/// its takedown check and the subject's ([`current_subject`]).
+pub fn notification_shown(
+    recipient: &str,
+    uri: &SpaceRecordUri,
+    rules: Option<&Rules>,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> bool {
+    recipient != uri.author()
+        && ctx.is_active(uri.author()) == Tri::Yes
+        && private_read(Some(recipient), uri, rules, inputs, ctx) == PrivateRead::Shown
+}
+
+/// Whether the owner's `follow-request` notification for `requester`'s
+/// pending request shows: the requester is active, and no block or list
+/// block, the owner's hidden ones folded into `ctx`, runs either way.
+/// Whether the request is still pending is the app's own state.
+pub fn follow_request_shown(
+    owner: &str,
+    requester: &str,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> bool {
+    requester != owner
+        && ctx.is_active(requester) == Tri::Yes
+        && ctx.blocked(owner, requester) == Tri::No
+        && inputs.list_blocked(owner, requester) == Tri::No
+}
+
+/// Whether `follower`'s `follow-approved` notification from `owner` shows:
+/// the owner is active and the follower is `following` now
+/// ([`private_following`]).
+pub fn follow_approved_shown(
+    follower: &str,
+    owner: &str,
+    rules: Option<&Rules>,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> bool {
+    ctx.is_active(owner) == Tri::Yes && private_following(Some(follower), owner, rules, inputs, ctx)
+}
+
+/// How long before `seenAt` a record's `createdAt` may be and still come in
+/// unread, when the app first sees it after `seenAt`: one hour, longer than
+/// the app's resync.
+pub const NOTIFY_READ_GRACE_MS: i64 = 3_600_000;
+
+/// Whether a notification is read, by the app's own clock rather than
+/// `indexedAt`. Unread when no `seenAt` is stored, or when the app first
+/// saw it after `seenAt` and its `createdAt` is no more than
+/// [`NOTIFY_READ_GRACE_MS`] before `seenAt`. So a record synced late stays
+/// unread, and a moved history, with old `createdAt`s, comes in read. An
+/// unparseable `createdAt` (`None`) counts as the first sighting. A follow
+/// reason passes its time as both: `is_read(Some(t), t, seen)`.
+pub fn is_read(created_ms: Option<i64>, first_seen_ms: i64, seen_at_ms: Option<i64>) -> bool {
+    let Some(seen) = seen_at_ms else {
+        return false;
+    };
+    let created = created_ms.unwrap_or(first_seen_ms);
+    !(first_seen_ms > seen && created > seen.saturating_sub(NOTIFY_READ_GRACE_MS))
+}
+
+/// The caller's `seenAt` after `updateSeen`: the value asked, no later
+/// than the app's clock, and never earlier than the one stored.
+pub fn advance_seen(stored_ms: Option<i64>, asked_ms: i64, now_ms: i64) -> i64 {
+    let asked = asked_ms.min(now_ms);
+    stored_ms.map_or(asked, |s| s.max(asked))
 }
 
 /// Whether a record in a private space, which passed
@@ -1308,6 +1590,380 @@ mod tests {
         ] {
             assert_eq!(sort_at(&datetime_ms(ms), i64::MAX), ms);
         }
+    }
+
+    fn mention_facets(dids: &[&str]) -> Value {
+        let features = dids
+            .iter()
+            .map(|d| {
+                Value::Map(map(&[
+                    ("$type", t("app.bsky.richtext.facet#mention")),
+                    ("did", t(d)),
+                ]))
+            })
+            .collect();
+        Value::Array(vec![Value::Map(map(&[
+            (
+                "index",
+                Value::Map(map(&[
+                    ("byteStart", Value::Integer(0)),
+                    ("byteEnd", Value::Integer(2)),
+                ])),
+            ),
+            ("features", Value::Array(features)),
+        ]))])
+    }
+
+    fn with(mut m: Map, k: &str, v: Value) -> Map {
+        m.insert(k.to_owned(), v);
+        m
+    }
+
+    fn quoting(uri: &str) -> Value {
+        Value::Map(map(&[
+            ("$type", t("app.bsky.embed.record")),
+            ("record", sref(uri)),
+        ]))
+    }
+
+    fn targets(uri: &SpaceRecordUri, v: &Map) -> Vec<(String, &'static str, Option<String>)> {
+        notify_targets(uri, v)
+            .into_iter()
+            .map(|n| {
+                let s = n.reason_subject.map(|s| match s {
+                    Target::Hidden(u) => u.to_string(),
+                    Target::Public(p) => p.to_string(),
+                });
+                (n.recipient, n.reason.as_str(), s)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn who_each_record_notifies() {
+        let space = private_space(ALICE).unwrap();
+        let at = |author: &str, coll: &str, rkey: &str| space.record(author, coll, rkey).unwrap();
+        let s = |x: &str| Some(x.to_owned());
+        let p = at(ALICE, BSKY_POST, "3mbpaaaaaaa22");
+        let ps = p.to_string();
+        let post = || {
+            map(&[
+                ("$type", t(BSKY_POST)),
+                ("text", t("hi")),
+                ("createdAt", t(NOW)),
+            ])
+        };
+
+        // Alice mentions Bob twice, Carol, herself, and a DID that isn't one:
+        // Bob and Carol, once each, in order.
+        let v = with(
+            post(),
+            "facets",
+            mention_facets(&[BOB, CAROL, BOB, ALICE, "did:nope"]),
+        );
+        // mentions keeps the author; notify_targets leaves it out.
+        assert_eq!(mentions(&v), vec![BOB, CAROL, ALICE]);
+        assert_eq!(
+            targets(&p, &v),
+            vec![
+                (BOB.to_owned(), "mention", None),
+                (CAROL.to_owned(), "mention", None)
+            ]
+        );
+        // Other features and no facets: nothing.
+        let link = Value::Array(vec![Value::Map(map(&[(
+            "features",
+            Value::Array(vec![Value::Map(map(&[
+                ("$type", t("app.bsky.richtext.facet#link")),
+                ("did", t(BOB)),
+            ]))]),
+        )]))]);
+        assert!(mentions(&with(post(), "facets", link)).is_empty());
+        assert!(mentions(&post()).is_empty());
+
+        // Bob replies to Alice's post, mentioning her: one reply, to Alice.
+        let b = at(BOB, BSKY_POST, "3mbpaaaaaaa2e");
+        let bv = with(reply_to(&ps, &ps), "facets", mention_facets(&[ALICE]));
+        assert_eq!(targets(&b, &bv), vec![(ALICE.to_owned(), "reply", s(&ps))]);
+
+        // Carol replies to Bob's reply, quotes Alice's post and mentions Bob
+        // and Dan: a reply to Bob (the parent) and to Alice (the root); the
+        // quote and Bob's mention fold into those; Dan is mentioned.
+        let c = at(CAROL, BSKY_POST, "3mbpaaaaaaa2f");
+        let cv = with(
+            with(reply_to(&b.to_string(), &ps), "embed", quoting(&ps)),
+            "facets",
+            mention_facets(&[BOB, DAN]),
+        );
+        assert_eq!(
+            targets(&c, &cv),
+            vec![
+                (BOB.to_owned(), "reply", s(&b.to_string())),
+                (ALICE.to_owned(), "reply", s(&ps)),
+                (DAN.to_owned(), "mention", None),
+            ]
+        );
+
+        // Alice quotes Dan's public post: a quote. A public list: nothing.
+        let dans = format!("at://{DAN}/app.bsky.feed.post/3mbpaaaaaaa2h");
+        let q = at(ALICE, BSKY_POST, "3mbpaaaaaaa2i");
+        assert_eq!(
+            targets(&q, &with(post(), "embed", quoting(&dans))),
+            vec![(DAN.to_owned(), "quote", s(&dans))]
+        );
+        let list = format!("at://{DAN}/app.bsky.graph.list/3mbpaaaaaaa2j");
+        assert!(targets(&q, &with(post(), "embed", quoting(&list))).is_empty());
+        // Her own reply in her own thread: nobody.
+        let own = at(ALICE, BSKY_POST, "3mbpaaaaaaa2k");
+        assert!(targets(&own, &reply_to(&ps, &ps)).is_empty());
+
+        // Bob likes Alice's post by its public alias, and reposts it.
+        let alias = public_uri(&p).unwrap().to_string();
+        let subject = |coll: &str| {
+            map(&[
+                ("$type", t(coll)),
+                ("subject", sref(&alias)),
+                ("createdAt", t(NOW)),
+            ])
+        };
+        let like = at(BOB, BSKY_LIKE, "3mbpaaaaaaa2l");
+        assert_eq!(
+            targets(&like, &subject(BSKY_LIKE)),
+            vec![(ALICE.to_owned(), "like", s(&alias))]
+        );
+        let repost = at(BOB, umbrae_lexicons::BSKY_REPOST, "3mbpaaaaaaa2m");
+        assert_eq!(
+            targets(&repost, &subject(umbrae_lexicons::BSKY_REPOST)),
+            vec![(ALICE.to_owned(), "repost", s(&alias))]
+        );
+        // A record that doesn't validate, or a gate, notifies nobody.
+        let bad = with(subject(BSKY_LIKE), "$type", t(BSKY_POST));
+        assert!(targets(&like, &bad).is_empty());
+        let rules_uri = at(ALICE, PRIVATE_RULES, "self");
+        assert!(targets(&rules_uri, &post()).is_empty());
+        // Every reason's string.
+        let all = [
+            (NotifyReason::Mention, "mention"),
+            (NotifyReason::Reply, "reply"),
+            (NotifyReason::Quote, "quote"),
+            (NotifyReason::Like, "like"),
+            (NotifyReason::Repost, "repost"),
+            (NotifyReason::FollowRequest, "follow-request"),
+            (NotifyReason::FollowApproved, "follow-approved"),
+        ];
+        for (r, want) in all {
+            assert_eq!(r.as_str(), want);
+        }
+    }
+
+    #[test]
+    fn subjects_map_to_where_they_live_now() {
+        let space = private_space(ALICE).unwrap();
+        let held = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa22").unwrap();
+        let gone = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa23").unwrap();
+        let bobs = space.record(BOB, BSKY_POST, "3mbpaaaaaaa2e").unwrap();
+        let is_held = |u: &SpaceRecordUri| *u == held || *u == bobs;
+        let public = |u: &SpaceRecordUri| Target::Public(public_uri(u).unwrap());
+        let cur = |t: &Target| current_subject(&space, t, is_held);
+        // The owner's alias of a held record: its at:space form.
+        assert_eq!(cur(&public(&held)), Some(Target::Hidden(held.clone())));
+        // The owner's at:space record that isn't held (moved back out, or
+        // deleted): its public form.
+        assert_eq!(cur(&Target::Hidden(gone.clone())), Some(public(&gone)));
+        // Held records stay; the owner's alias of an unheld one stays public.
+        assert_eq!(
+            cur(&Target::Hidden(held.clone())),
+            Some(Target::Hidden(held.clone()))
+        );
+        assert_eq!(
+            cur(&Target::Hidden(bobs.clone())),
+            Some(Target::Hidden(bobs.clone()))
+        );
+        assert_eq!(cur(&public(&gone)), Some(public(&gone)));
+        // Another account's at:space record that isn't held: nothing.
+        let carols = space.record(CAROL, BSKY_POST, "3mbpaaaaaaa2f").unwrap();
+        assert_eq!(cur(&Target::Hidden(carols)), None);
+        // Someone else's public record: as named.
+        let dans = Target::Public(
+            PublicUri::parse(&format!("at://{DAN}/app.bsky.feed.post/3mbpaaaaaaa2h")).unwrap(),
+        );
+        assert_eq!(cur(&dans), Some(dans.clone()));
+    }
+
+    #[test]
+    fn a_notification_shows_only_to_whom_the_record_shows() {
+        let space = private_space(ALICE).unwrap();
+        let alices = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa22").unwrap();
+        let bobs = space.record(BOB, BSKY_POST, "3mbpaaaaaaa2e").unwrap();
+        // Bob is an approved follower; Carol is outside the rules.
+        let inputs = Inputs {
+            followers: vec![BOB],
+            ..Inputs::default()
+        };
+        let shown =
+            |r: &str, u: &SpaceRecordUri, i: &Inputs, c: &Ctx| notification_shown(r, u, None, i, c);
+        // Admitted: Bob is notified of Alice's post; Alice of Bob's reply.
+        assert!(shown(BOB, &alices, &inputs, &OK));
+        assert!(shown(ALICE, &bobs, &inputs, &OK));
+        // Not admitted: Carol gets nothing, whatever the record names.
+        assert!(!shown(CAROL, &alices, &inputs, &OK));
+        // Nobody of their own record.
+        assert!(!shown(ALICE, &alices, &inputs, &OK));
+        assert!(!shown(BOB, &bobs, &inputs, &OK));
+        // Lost access since (approval gone, or unfollowed): nothing, and
+        // Bob's reply no longer reaches Alice either.
+        let gone = Inputs::default();
+        assert!(!shown(BOB, &alices, &gone, &OK));
+        assert!(!shown(ALICE, &bobs, &gone, &OK));
+        // Admitted again: back.
+        assert!(shown(BOB, &alices, &inputs, &OK));
+        // A block either way, hidden ones folded in: nothing, never a notice.
+        let blocked = Ctx {
+            blocked: vec![(ALICE, BOB)],
+            inactive: vec![],
+        };
+        assert_eq!(
+            private_read(Some(BOB), &alices, None, &inputs, &blocked),
+            PrivateRead::Blocked
+        );
+        assert!(!shown(BOB, &alices, &inputs, &blocked));
+        assert!(!shown(ALICE, &bobs, &inputs, &blocked));
+        let lb = Inputs {
+            followers: vec![BOB],
+            list_blocks: vec![(BOB, ALICE)],
+            ..Inputs::default()
+        };
+        assert!(!shown(BOB, &alices, &lb, &OK));
+        // An inactive author, the owner included: nothing.
+        let alice_out = Ctx {
+            blocked: vec![],
+            inactive: vec![ALICE],
+        };
+        assert!(!shown(BOB, &alices, &inputs, &alice_out));
+        let bob_out = Ctx {
+            blocked: vec![],
+            inactive: vec![BOB],
+        };
+        assert!(!shown(ALICE, &bobs, &inputs, &bob_out));
+        // Unknown answers fail closed.
+        let unsure = Inputs {
+            followers: vec![BOB],
+            unknown: vec![BOB],
+            ..Inputs::default()
+        };
+        assert!(!shown(BOB, &alices, &unsure, &OK));
+    }
+
+    #[test]
+    fn follow_notifications() {
+        let inputs = Inputs {
+            followers: vec![BOB],
+            ..Inputs::default()
+        };
+        // A request shows to the owner unless a block runs either way or
+        // the requester is inactive.
+        assert!(follow_request_shown(ALICE, CAROL, &inputs, &OK));
+        assert!(!follow_request_shown(ALICE, ALICE, &inputs, &OK));
+        for c in [
+            Ctx {
+                blocked: vec![(ALICE, CAROL)],
+                inactive: vec![],
+            },
+            Ctx {
+                blocked: vec![(CAROL, ALICE)],
+                inactive: vec![],
+            },
+            Ctx {
+                blocked: vec![],
+                inactive: vec![CAROL],
+            },
+        ] {
+            assert!(!follow_request_shown(ALICE, CAROL, &inputs, &c));
+        }
+        let lb = Inputs {
+            list_blocks: vec![(CAROL, ALICE)],
+            ..Inputs::default()
+        };
+        assert!(!follow_request_shown(ALICE, CAROL, &lb, &OK));
+        // An approval shows to a follower who follows now, while the owner
+        // is active.
+        assert!(follow_approved_shown(BOB, ALICE, None, &inputs, &OK));
+        assert!(!follow_approved_shown(CAROL, ALICE, None, &inputs, &OK));
+        assert!(!follow_approved_shown(ALICE, ALICE, None, &inputs, &OK));
+        assert!(!follow_approved_shown(
+            BOB,
+            ALICE,
+            None,
+            &Inputs::default(),
+            &OK
+        ));
+        let alice_out = Ctx {
+            blocked: vec![],
+            inactive: vec![ALICE],
+        };
+        assert!(!follow_approved_shown(
+            BOB, ALICE, None, &inputs, &alice_out
+        ));
+        // Rules without #approvedFollowers: not following, so none.
+        let only_following = rules(vec![Rule::Following]);
+        assert!(!follow_approved_shown(
+            BOB,
+            ALICE,
+            Some(&only_following),
+            &inputs,
+            &OK
+        ));
+    }
+
+    #[test]
+    fn read_by_the_apps_own_clock() {
+        // 2026-11-14T10:00:00Z
+        let seen: i64 = 1_794_650_400_000;
+        let min = 60_000;
+        // No seenAt: unread.
+        assert!(!is_read(Some(seen - 100 * min), seen - 100 * min, None));
+        // Seen before seenAt: read.
+        assert!(is_read(Some(seen - min), seen - min, Some(seen)));
+        assert!(is_read(Some(seen), seen, Some(seen)));
+        // A late arrival: created before seenAt, first seen after: unread.
+        assert!(!is_read(Some(seen - 5 * min), seen + min, Some(seen)));
+        // Within the grace, but not beyond it: a moved history is read.
+        assert!(!is_read(Some(seen - 59 * min), seen + min, Some(seen)));
+        assert!(is_read(Some(seen - 61 * min), seen + min, Some(seen)));
+        assert!(is_read(
+            Some(seen - 365 * 24 * 60 * min),
+            seen + min,
+            Some(seen)
+        ));
+        // New after seenAt: unread; an unparseable createdAt counts as the
+        // first sighting.
+        assert!(!is_read(Some(seen + min), seen + min, Some(seen)));
+        assert!(!is_read(None, seen + min, Some(seen)));
+        assert!(is_read(None, seen - min, Some(seen)));
+        // A follow reason: its time as both.
+        assert!(!is_read(Some(seen + 1), seen + 1, Some(seen)));
+        assert!(is_read(Some(seen), seen, Some(seen)));
+        // Extremes don't overflow.
+        assert!(is_read(Some(i64::MIN), i64::MAX, Some(i64::MIN)));
+        assert!(!is_read(Some(i64::MAX), i64::MAX, Some(i64::MIN)));
+
+        // seenAt only moves forward, and never past the app's clock.
+        assert_eq!(advance_seen(None, seen, seen + min), seen);
+        assert_eq!(advance_seen(Some(seen), seen - min, seen + min), seen);
+        assert_eq!(advance_seen(Some(seen), seen + 1, seen + min), seen + 1);
+        assert_eq!(
+            advance_seen(Some(seen), seen + 10 * min, seen + min),
+            seen + min
+        );
+        assert_eq!(advance_seen(None, i64::MAX, seen), seen);
+        // Parsing.
+        assert_eq!(parse_datetime_ms("2026-11-14T10:00:00.000Z"), Some(seen));
+        assert_eq!(
+            parse_datetime_ms("2026-11-14T11:00:00.500+01:00"),
+            Some(seen + 500)
+        );
+        assert_eq!(parse_datetime_ms("yesterday"), None);
+        assert_eq!(parse_datetime_ms(&datetime_ms(seen + 7)), Some(seen + 7));
     }
 
     #[test]

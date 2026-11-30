@@ -121,7 +121,7 @@ The followers space stays for the hidden profile's `#followersAudience` and the 
 - **Shown** only to viewers who pass the rules, and only while the actor passes too (`interaction_counts`). The PDS keeps listing an actor who lost access as a writer, and the app's credential still reads their repo, so the app filters. The owner may also call `removeWriter`.
 - **Replies from outside the boundary:** a public reply naming a private post, in either form, can't be prevented. The app shows it only alongside the post, to allowed viewers; to everyone else its parent is a placeholder.
 - **Old public interactions,** made before the move, stay in the actors' public repos. The app resolves them through the alias.
-- **Notifications** about in-boundary interactions come from the owner's app.
+- **Notifications** about in-boundary interactions come from the owner's app (see [Notifications](#notifications)).
 
 ## Addresses
 
@@ -249,6 +249,67 @@ No gate rule is added: the client renders gates from the records, as elsewhere o
 
 Moderators get the ordinary answers here: these aren't moderation paths.
 
+### Notifications
+
+In-boundary activity never reaches a public AppView, so the serving app reports it, mirroring `app.bsky.notification`. The methods are called and authenticated like the read surface:
+
+| Method | Params | Returns |
+|---|---|---|
+| `tools.umbrae.private.listNotifications` | `limit?` (1 to 100, default 50), `cursor?`, `reasons?` | `{notifications: [#notification], cursor?, seenAt?}`, newest first |
+| `tools.umbrae.private.getUnreadCount` | none | `{count}` |
+| `tools.umbrae.private.updateSeen` | `seenAt` (datetime) | `{}` |
+
+`#notification` is `{uri?, cid?, author {did}, reason, reasonSubject?, record?, isRead, indexedAt}`. `uri`, `cid` and `record` (raw) are present only for the record-based reasons.
+
+**Who gets each reason** (`notify_targets(uri, value)`). Notifications come only from posts, likes and reposts held in a private space this app serves:
+
+| Record | Recipient | Reason | `reasonSubject` |
+|---|---|---|---|
+| like, repost | the subject's author | `like`, `repost` | the subject |
+| post with `reply` | the parent's author, and the root's if someone else | `reply` | the parent, or the root |
+| post quoting an `app.bsky.feed.post` | its author | `quote` | the quoted post |
+| post with mention facets | each valid mentioned DID (`mentions`) | `mention` | none |
+| a pending request | the owner | `follow-request` | none; `author` is the requester |
+| a request approved | the follower | `follow-approved` | none; `author` is the owner |
+
+- **One per record and recipient:** `reply` over `quote` over `mention`. Nobody is notified of its own record.
+- **`reasonSubject`** gives where the subject lives now (`current_subject`). An owner's alias held in the space gives its `at:space` form. An owner's `at:space` record the app no longer holds (moved back out on going public, or deleted) gives its public form. `uri` is the record's `at:space` URI.
+- **Follow rows:** the app keeps one row per (owner, account) for each follow reason, at its UTC wall clock:
+  - when it took the request;
+  - when it dropped the request because an approval counted.
+
+  A new request or approval replaces the row. An approval nobody asked for (unasked, or the copy from the followers space) gives no `follow-approved`.
+
+**The live check,** on every page and every count, under the rules of the record's own space:
+- **record-based** (`notification_shown`):
+  - `private_read` shows the record to the recipient. That means the recipient passes the owner's rules, the record counts, and no block runs either way with the author;
+  - the author is active;
+  - the record isn't taken down;
+  - a subject held here is `Shown` to the recipient;
+  - another account's `at:space` subject that the app doesn't hold gives nothing.
+- **`follow-request`** (`follow_request_shown`): the request is pending, the requester is active, and no block, list block or hidden block runs either way.
+- **`follow-approved`** (`follow_approved_shown`): the follower is `following` now, and the owner is active.
+
+So **a mention notifies only accounts the space's owner admits**, and nothing reaches an account outside the rules. An account that loses access loses every notification from that space, read or not. One admitted later sees older records that now pass, as `getRecords` would show them. A notification is never a block notice: a block shows only as absence.
+
+**Read and `seenAt`:**
+- The app keeps one `seenAt` per caller. `updateSeen` refuses a value that isn't a datetime. It never moves the stored value back or past the app's clock (`advance_seen`).
+- **Read or not is the app's own clock** (`is_read`). A notification is unread when no `seenAt` is stored, or when the app first saw it after `seenAt` and its `createdAt` is less than an hour (`NOTIFY_READ_GRACE_MS`) before `seenAt`. A follow reason is unread when its time is after `seenAt`. So a record that syncs late stays unread, and a moved history comes in read.
+- A notification can be unread while its `indexedAt` is before `seenAt`, so clients use `isRead`.
+- `getUnreadCount` counts what `listNotifications` would give that is unread.
+
+**Order:** `indexedAt` is `sort_at(createdAt, firstSeen)` for a record, as the timeline's `sortAt`, and the row's time for a follow reason. Items are ordered by `(indexedAt, key)`, descending, where the key is the record URI, or the follow reason with the author. The cursor is only a position, present exactly on a full page. `reasons` filters, and an unknown reason matches nothing.
+
+**Clients:**
+- **Which apps to poll:**
+  - its own serving app, for as long as it keeps a private space, going public included (read from the space's policy);
+  - the apps of private accounts it requested, follows, or wrote into. It keeps the app of each space it wrote into, since a declaration goes when its owner goes public;
+  - the apps in the declarations of accounts that follow it publicly.
+- **Merging:** it merges these with `app.bsky.notification.listNotifications` by `indexedAt`, sums the counts, and dedups by `(uri or author, reason)` while an owner changes app.
+- **`updateSeen`:** it sends the same `seenAt` to each app. It does so first at an app that returns no `seenAt`, or everything there shows unread.
+- **Its own filters:** it applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. `getUnreadCount` still counts those, so a client wanting an exact badge counts from the list.
+- **Gates:** they're the client's, as on the rest of the read surface. A reply or quote the gates refuse still notifies.
+
 ## Public face
 
 - **Declaration:** `tools.umbrae.private.declaration` at `self` in the owner's public repo, `{servingApp, createdAt}`. Others' clients learn the account is private and where to call the methods above.
@@ -277,6 +338,13 @@ The private space isn't a `tools.umbrae.space`, so the rules for spaces in gener
 - Unfollows live at the serving app. If it goes away before the owner's client deletes the departures, a stale approval left behind counts again at the next app. The client deletes departures whenever it reads requests, so the window is short.
 - A public account's repost or reply inside a private space reaches no timeline, since only private accounts here feed. Neither do an account's interactions kept in other spaces once it goes public.
 - If the serving app loses its first sightings, a future-dated record moves down to its new sighting.
+- **Notifications:**
+  - A public reply to an owner's moved post notifies nobody.
+  - A reply or quote the gates refuse still notifies.
+  - A record the app first sees more than an hour after its `createdAt`, and after `seenAt`, arrives read.
+  - Editing a record keeps its first sighting.
+  - An app the client doesn't poll is missed. Admission by `#list`, or an approval nobody asked for, can't be discovered.
+  - Bluesky's `like-via-repost` and `repost-via-repost` aren't mirrored.
 
 ## Scopes
 

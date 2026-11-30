@@ -1,0 +1,127 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.listNotifications",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The caller's notifications from the private spaces this app serves, newest first, as app.bsky.notification.listNotifications gives them for public records. Record-based reasons come from posts, likes and reposts held in those spaces; each goes only to an account that tools.umbrae.private.getRecords would show the record to now, under the rules of its own space, so a mention notifies only accounts that space's owner admits. follow-request goes only to the owner, for a pending request; follow-approved only to the follower, while it follows. Rules, blocks either way, takedowns and inactive authors are checked again, live, on every page. The client applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. Served and authenticated as tools.umbrae.private.getTimeline.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: the last notification of the previous page. Access is checked again on every page."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these reasons. Absent means all; an unknown reason matches nothing."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "notifications"
+          ],
+          "properties": {
+            "notifications": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#notification"
+              },
+              "description": "Ordered by indexedAt, then by the record's uri (or, for the follow reasons, the author), both descending."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present exactly when notifications holds limit items."
+            },
+            "seenAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "The caller's stored seenAt (tools.umbrae.private.updateSeen), absent when none is stored."
+            }
+          }
+        }
+      }
+    },
+    "notification": {
+      "type": "object",
+      "required": [
+        "author",
+        "reason",
+        "isRead",
+        "indexedAt"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "The notifying record's at:space URI. Present only for mention, reply, quote, like and repost; omitted for follow-request and follow-approved."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "Present only with uri."
+        },
+        "author": {
+          "type": "ref",
+          "ref": "#author",
+          "description": "The record's author. For follow-request, the requester (sent to the owner); for follow-approved, the owner (sent to the follower)."
+        },
+        "reason": {
+          "type": "string",
+          "knownValues": [
+            "mention",
+            "reply",
+            "quote",
+            "like",
+            "repost",
+            "follow-request",
+            "follow-approved"
+          ],
+          "description": "One per record and recipient: reply over quote over mention. reply goes to the parent's author and the root's author."
+        },
+        "reasonSubject": {
+          "type": "string",
+          "description": "The recipient's record acted on, where it lives now: the at:space form for a record held in the space, the public form for the owner's record that has left it. Absent for mention and the follow reasons."
+        },
+        "record": {
+          "type": "unknown",
+          "description": "The notifying record's value, raw. Present only with uri."
+        },
+        "isRead": {
+          "type": "boolean",
+          "description": "Decided by the app's own clock: unread when no seenAt is stored, or when the app first saw the record after seenAt and its createdAt is no more than an hour before seenAt (a follow reason: its time is after seenAt). It can be unread while indexedAt is before seenAt."
+        },
+        "indexedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "For a record, the earlier of its createdAt and the app's first sighting of it, in UTC, as tools.umbrae.private.getTimeline's sortAt; for a follow reason, when the app took the request or saw the approval."
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": [
+        "did"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        }
+      }
+    }
+  }
+}

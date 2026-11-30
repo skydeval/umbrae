@@ -173,6 +173,12 @@ pub const PRIVATE_GET_BLOB: &str = "tools.umbrae.private.getBlob";
 pub const PRIVATE_GET_ADMITTING: &str = "tools.umbrae.private.getAdmitting";
 /// The caller's private Following timeline at one serving app.
 pub const PRIVATE_GET_TIMELINE: &str = "tools.umbrae.private.getTimeline";
+/// The caller's notifications from the private spaces one app serves.
+pub const PRIVATE_LIST_NOTIFICATIONS: &str = "tools.umbrae.private.listNotifications";
+/// How many of those are unread.
+pub const PRIVATE_GET_UNREAD_COUNT: &str = "tools.umbrae.private.getUnreadCount";
+/// Move the caller's `seenAt` forward at one app.
+pub const PRIVATE_UPDATE_SEEN: &str = "tools.umbrae.private.updateSeen";
 /// The native move, served by a PDS for the authenticated account.
 pub const PRIVATE_MOVE: &str = "tools.umbrae.private.move";
 /// The rule types of `tools.umbrae.private.rules`.
@@ -435,6 +441,18 @@ pub const LEXICONS: &[(&str, &str)] = &[
     (
         PRIVATE_GET_TIMELINE,
         include_str!("../lexicons/tools/umbrae/private/getTimeline.json"),
+    ),
+    (
+        PRIVATE_LIST_NOTIFICATIONS,
+        include_str!("../lexicons/tools/umbrae/private/listNotifications.json"),
+    ),
+    (
+        PRIVATE_GET_UNREAD_COUNT,
+        include_str!("../lexicons/tools/umbrae/private/getUnreadCount.json"),
+    ),
+    (
+        PRIVATE_UPDATE_SEEN,
+        include_str!("../lexicons/tools/umbrae/private/updateSeen.json"),
     ),
 ];
 
@@ -771,5 +789,99 @@ mod tests {
             format!("{PRIVATE_GET_RECORDS}#record")
         );
         assert_eq!(item["properties"]["sortAt"]["format"], "datetime");
+    }
+
+    #[test]
+    fn notification_shapes() {
+        let doc = |nsid: &str| -> Value { serde_json::from_str(get(nsid).unwrap()).unwrap() };
+        // listNotifications: limit 1 to 100, default 50, a cursor and
+        // reasons; {notifications, cursor?, seenAt?}.
+        let ln = doc(PRIVATE_LIST_NOTIFICATIONS);
+        let main = &ln["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        let params = &main["parameters"];
+        assert!(params["required"].is_null());
+        let limit = &params["properties"]["limit"];
+        assert_eq!(
+            (&limit["minimum"], &limit["maximum"], &limit["default"]),
+            (&1.into(), &100.into(), &50.into())
+        );
+        assert_eq!(params["properties"]["cursor"]["type"], "string");
+        let reasons = &params["properties"]["reasons"];
+        assert_eq!(
+            (&reasons["type"], &reasons["items"]["type"]),
+            (&"array".into(), &"string".into())
+        );
+        let out = &main["output"]["schema"];
+        assert_eq!(out["required"], serde_json::json!(["notifications"]));
+        assert_eq!(
+            out["properties"]["notifications"]["items"]["ref"],
+            "#notification"
+        );
+        assert_eq!(out["properties"]["cursor"]["type"], "string");
+        assert_eq!(out["properties"]["seenAt"]["format"], "datetime");
+        // #notification: uri, cid and record are optional, since the follow
+        // reasons omit them.
+        let n = &ln["defs"]["notification"];
+        assert_eq!(
+            n["required"],
+            serde_json::json!(["author", "reason", "isRead", "indexedAt"])
+        );
+        let p = &n["properties"];
+        for k in [
+            "uri",
+            "cid",
+            "author",
+            "reason",
+            "reasonSubject",
+            "record",
+            "isRead",
+            "indexedAt",
+        ] {
+            assert!(p[k].is_object(), "{k}");
+        }
+        assert_eq!(p["author"]["ref"], "#author");
+        assert_eq!(p["record"]["type"], "unknown");
+        assert_eq!(p["isRead"]["type"], "boolean");
+        assert_eq!(p["indexedAt"]["format"], "datetime");
+        assert_eq!(
+            p["reason"]["knownValues"],
+            serde_json::json!([
+                "mention",
+                "reply",
+                "quote",
+                "like",
+                "repost",
+                "follow-request",
+                "follow-approved"
+            ])
+        );
+        let author = &ln["defs"]["author"];
+        assert_eq!(author["required"], serde_json::json!(["did"]));
+        assert_eq!(author["properties"]["did"]["format"], "did");
+
+        // getUnreadCount: no params, {count}.
+        let uc = doc(PRIVATE_GET_UNREAD_COUNT);
+        let main = &uc["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        assert!(main["parameters"].is_null());
+        assert_eq!(
+            main["output"]["schema"]["required"],
+            serde_json::json!(["count"])
+        );
+        assert_eq!(
+            main["output"]["schema"]["properties"]["count"]["type"],
+            "integer"
+        );
+
+        // updateSeen: {seenAt: datetime} → {}.
+        let us = doc(PRIVATE_UPDATE_SEEN);
+        let main = &us["defs"]["main"];
+        assert_eq!(main["type"], "procedure");
+        let input = &main["input"]["schema"];
+        assert_eq!(input["required"], serde_json::json!(["seenAt"]));
+        assert_eq!(input["properties"]["seenAt"]["format"], "datetime");
+        let out = &main["output"]["schema"];
+        assert_eq!(out["properties"], serde_json::json!({}));
     }
 }
