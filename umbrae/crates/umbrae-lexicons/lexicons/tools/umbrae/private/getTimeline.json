@@ -1,0 +1,66 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.getTimeline",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The caller's private Following timeline at this app, newest first: posts (replies included) and reposts, in any private space this app serves, by the accounts that feed the caller. Those are the caller itself, when it's private here, and the private accounts here that admit it now and that it follows: an approved follower (following, as getAccess answers it) or a public app.bsky.graph.follow. Another rule admitting the caller isn't enough. Each item is one getRecords would show the caller. A repost is left out when its subject is a post here the caller can't see, or one whose author has a block with the caller that the app knows of. The app applies the blocks it knows; the client applies the viewer's mutes, its own hidden blocks and its mod-list subscriptions. Served and authenticated as tools.umbrae.private.getRecords. A client with followed accounts at several apps calls each and merges by sortAt.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: the last item of the previous page. Access is checked again on every page."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#item"
+              },
+              "description": "Ordered by sortAt, then uri, both descending."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present exactly when items holds limit items."
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "record",
+        "sortAt"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record"
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The earlier of the record's createdAt and the app's first sighting of it, in UTC: a moved or backdated record sits at its createdAt, and a future-dated one at its first sighting."
+        }
+      }
+    }
+  }
+}

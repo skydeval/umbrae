@@ -1,0 +1,46 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.getAdmitting",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Which of these accounts are private at this app and admit the caller now: those for which tools.umbrae.private.getAccess would answer owner or allowed. An account left out may be public, not served here, outside its rules, requested or blocked; nothing tells these apart, so it reveals less than getAccess. An input the app can't answer leaves the account out. Served and authenticated as tools.umbrae.private.getAccess.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actors"
+        ],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 100,
+            "items": {
+              "type": "string",
+              "format": "did"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "admitting"
+          ],
+          "properties": {
+            "admitting": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "did"
+              },
+              "description": "The admitting accounts, in the order asked, without duplicates. The caller itself is included when it's private here."
+            }
+          }
+        }
+      }
+    }
+  }
+}

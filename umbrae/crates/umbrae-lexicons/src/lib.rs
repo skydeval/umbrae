@@ -169,6 +169,10 @@ pub const PRIVATE_LIST_RECORDS: &str = "tools.umbrae.private.listRecords";
 pub const PRIVATE_GET_RECORDS: &str = "tools.umbrae.private.getRecords";
 pub const PRIVATE_LIST_INTERACTIONS: &str = "tools.umbrae.private.listInteractions";
 pub const PRIVATE_GET_BLOB: &str = "tools.umbrae.private.getBlob";
+/// Which of up to 100 accounts are private here and admit the caller now.
+pub const PRIVATE_GET_ADMITTING: &str = "tools.umbrae.private.getAdmitting";
+/// The caller's private Following timeline at one serving app.
+pub const PRIVATE_GET_TIMELINE: &str = "tools.umbrae.private.getTimeline";
 /// The native move, served by a PDS for the authenticated account.
 pub const PRIVATE_MOVE: &str = "tools.umbrae.private.move";
 /// The rule types of `tools.umbrae.private.rules`.
@@ -423,6 +427,14 @@ pub const LEXICONS: &[(&str, &str)] = &[
     (
         PRIVATE_GET_BLOB,
         include_str!("../lexicons/tools/umbrae/private/getBlob.json"),
+    ),
+    (
+        PRIVATE_GET_ADMITTING,
+        include_str!("../lexicons/tools/umbrae/private/getAdmitting.json"),
+    ),
+    (
+        PRIVATE_GET_TIMELINE,
+        include_str!("../lexicons/tools/umbrae/private/getTimeline.json"),
     ),
 ];
 
@@ -710,5 +722,54 @@ mod tests {
         let records: Value = serde_json::from_str(get(PRIVATE_GET_RECORDS).unwrap()).unwrap();
         assert!(records["defs"]["record"].is_object());
         assert!(records["defs"]["notFound"].is_object());
+    }
+
+    #[test]
+    fn timeline_and_admitting_shapes() {
+        let doc = |nsid: &str| -> Value { serde_json::from_str(get(nsid).unwrap()).unwrap() };
+        // getAdmitting: 1 to 100 DIDs in, the admitting DIDs out.
+        let adm = doc(PRIVATE_GET_ADMITTING);
+        let main = &adm["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        assert_eq!(
+            main["parameters"]["required"],
+            serde_json::json!(["actors"])
+        );
+        let actors = &main["parameters"]["properties"]["actors"];
+        assert_eq!(
+            (&actors["minLength"], &actors["maxLength"]),
+            (&1.into(), &100.into())
+        );
+        assert_eq!(actors["items"]["format"], "did");
+        let out = &main["output"]["schema"];
+        assert_eq!(out["required"], serde_json::json!(["admitting"]));
+        assert_eq!(out["properties"]["admitting"]["items"]["format"], "did");
+        assert!(main["errors"].is_null());
+
+        // getTimeline: limit 1 to 100, default 50, and a cursor; items of
+        // {record, sortAt}, with the shared record def.
+        let tl = doc(PRIVATE_GET_TIMELINE);
+        let main = &tl["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        let params = &main["parameters"];
+        assert!(params["required"].is_null());
+        let limit = &params["properties"]["limit"];
+        assert_eq!(limit["type"], "integer");
+        assert_eq!(
+            (&limit["minimum"], &limit["maximum"], &limit["default"]),
+            (&1.into(), &100.into(), &50.into())
+        );
+        assert_eq!(params["properties"]["cursor"]["type"], "string");
+        let out = &main["output"]["schema"];
+        assert_eq!(out["required"], serde_json::json!(["items"]));
+        assert_eq!(out["properties"]["items"]["items"]["ref"], "#item");
+        assert_eq!(out["properties"]["cursor"]["type"], "string");
+        let item = &tl["defs"]["item"];
+        assert_eq!(item["required"], serde_json::json!(["record", "sortAt"]));
+        assert_eq!(
+            item["properties"]["record"]["ref"],
+            format!("{PRIVATE_GET_RECORDS}#record")
+        );
+        assert_eq!(item["properties"]["sortAt"]["format"], "datetime");
     }
 }

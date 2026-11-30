@@ -36,9 +36,9 @@ use std::time::Duration;
 use umbrae::access::{hidden_blocks, hidden_relationship};
 use umbrae::placement::{leaks_hidden, like_space, reply_space};
 use umbrae::private::{
-    approved_followers, approved_followers_since, can_view_private, departed_approvals,
-    going_public_value, interaction_counts, private_read, stays_private, PrivateInputs,
-    PrivateRead, Unfollowed,
+    approved_followers, approved_followers_since, can_view_private, datetime_ms,
+    departed_approvals, feeds, going_public_value, interaction_counts, private_following,
+    private_read, sort_at, stays_private, PrivateInputs, PrivateRead, Unfollowed,
 };
 use umbrae::space::{blocks_space, check_private_policy, private_space, private_uri, public_uri};
 use umbrae::{Tri, ViewContext, PRIVATE_SPACE_TYPE};
@@ -48,7 +48,7 @@ use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
     validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_BLOCK, BSKY_LIKE,
     BSKY_POST, BSKY_REPOST, BSKY_THREADGATE, PRIVATE_APPROVAL, PRIVATE_RULES,
-    PRIVATE_RULE_APPROVED_FOLLOWERS, SELF_RKEY,
+    PRIVATE_RULE_APPROVED_FOLLOWERS, PRIVATE_RULE_FOLLOWING, SELF_RKEY,
 };
 use umbrae_sync::{check, Checked};
 
@@ -60,6 +60,8 @@ const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const TOKEN: &str = "private-notify-token-0123456789abcdef";
 const CREATED: &str = "2026-11-27T12:00:00.000Z";
+/// A public follow, as the app's public-graph index reads it.
+const BSKY_FOLLOW: &str = "app.bsky.graph.follow";
 const PNG_1X1: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
@@ -87,8 +89,22 @@ fn app() -> String {
     format!("{APP_DID}#{APP_SERVICE}")
 }
 
-/// The app's inputs for the rules: its followers table, and no public
-/// follows, lists or list blocks.
+/// The app's index of the public graph, `(author, subject)`, read from the
+/// PDS's public repos ([`index_public`]). Never set by hand.
+static PUBLIC_FOLLOWS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+static PUBLIC_BLOCKS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+/// The app's wall clock (Unix ms) at its first sighting of each record, by
+/// URI: `firstSeen` for `sortAt`, apart from the order of events.
+static FIRST_SEEN_MS: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// The app's inputs for the rules: its followers table, the public follows
+/// it indexed, and no lists or list blocks.
 struct AppInputs;
 impl PrivateInputs for AppInputs {
     fn approved_follower(&self, _: &str, viewer: &str) -> Tri {
@@ -98,8 +114,16 @@ impl PrivateInputs for AppInputs {
             Tri::No
         }
     }
-    fn follows(&self, _: &str, _: &str) -> Tri {
-        Tri::No
+    fn follows(&self, a: &str, b: &str) -> Tri {
+        if PUBLIC_FOLLOWS
+            .lock()
+            .unwrap()
+            .contains(&(a.to_owned(), b.to_owned()))
+        {
+            Tri::Yes
+        } else {
+            Tri::No
+        }
     }
     fn on_list(&self, _: &PublicUri, _: &str) -> Tri {
         Tri::No
@@ -134,7 +158,7 @@ static ORDER: AtomicU64 = AtomicU64::new(0);
 type DMap = BTreeMap<String, umbrae_core::drisl::Value>;
 
 /// The app's view context: everyone active, with the owner's hidden blocks
-/// folded into `blocked`, both ways.
+/// and the public blocks it indexed folded into `blocked`, both ways.
 struct AppCtx;
 impl ViewContext for AppCtx {
     fn is_active(&self, _: &str) -> Tri {
@@ -142,9 +166,11 @@ impl ViewContext for AppCtx {
     }
     fn blocked(&self, a: &str, b: &str) -> Tri {
         let h = HIDDEN.lock().unwrap();
+        let p = PUBLIC_BLOCKS.lock().unwrap();
         let hit = |x: &str, y: &str| {
             h.as_ref()
                 .is_some_and(|(owner, set)| owner == x && set.contains(y))
+                || p.contains(&(x.to_owned(), y.to_owned()))
         };
         if hit(a, b) || hit(b, a) {
             Tri::Yes
@@ -547,6 +573,13 @@ fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
         })
         .collect();
     drop(seen);
+    let wall = now_ms();
+    let mut first = FIRST_SEEN_MS.lock().unwrap();
+    first.retain(|u, _| held.iter().any(|(r, _, _)| r.to_string() == *u));
+    for (u, _, _) in &held {
+        first.entry(u.to_string()).or_insert(wall);
+    }
+    drop(first);
     let set = approved_followers_since(
         space,
         held.iter().map(|(u, v, s)| (u, v, *s)),
@@ -675,6 +708,195 @@ fn list_requests(space: &SpaceRef) -> (BTreeSet<String>, BTreeMap<String, Vec<St
         .filter(|d| AppCtx.blocked(space.authority(), d) != Tri::Yes)
         .collect();
     (requests, departures)
+}
+
+/// The app's public-graph index: every follow and block in the public repos
+/// of `dids`, read from the PDS.
+fn index_public(pds: &Pds, dids: &[&str]) -> Result<(), String> {
+    let mut follows = BTreeSet::new();
+    let mut blocks = BTreeSet::new();
+    for did in dids {
+        for (coll, out) in [(BSKY_FOLLOW, &mut follows), (BSKY_BLOCK, &mut blocks)] {
+            let r = pds
+                .get(
+                    "com.atproto.repo.listRecords",
+                    &[("repo", *did), ("collection", coll), ("limit", "100")],
+                    &vec![],
+                )?
+                .ok(&format!("public listRecords {coll}"))?
+                .json();
+            for rec in r["records"].as_array().into_iter().flatten() {
+                if let Some(s) = rec["value"]["subject"].as_str() {
+                    out.insert(((*did).to_owned(), s.to_owned()));
+                }
+            }
+        }
+    }
+    *PUBLIC_FOLLOWS.lock().unwrap() = follows;
+    *PUBLIC_BLOCKS.lock().unwrap() = blocks;
+    Ok(())
+}
+
+/// The rules again, from one of the app's syncs of the space. A record that
+/// fails validation shows the account to the owner alone.
+fn learn_rules(space: &SpaceRef, s: &Synced) {
+    let rules = s
+        .repos
+        .get(space.authority())
+        .and_then(|rs| {
+            rs.iter()
+                .find(|r| r.collection == PRIVATE_RULES && r.rkey == SELF_RKEY)
+        })
+        .map(|r| {
+            let uri = space.record(space.authority(), PRIVATE_RULES, SELF_RKEY);
+            match uri.map(|u| validate_private_record(&u, &r.value)) {
+                Ok(Ok(Some(PrivateRecord::Rules(rules)))) => rules,
+                _ => Rules::default(),
+            }
+        });
+    *RULES.lock().unwrap() = rules;
+}
+
+/// The stand-in's `getAdmitting {actors}` for `caller`: the actors private
+/// here (the space's owner, the only one it serves) for which `getAccess`
+/// answers `owner` or `allowed`, in the order asked, without duplicates;
+/// `InvalidRequest` outside 1 to 100 actors.
+fn get_admitting(
+    space: &SpaceRef,
+    caller: &str,
+    actors: &[&str],
+) -> Result<Vec<String>, &'static str> {
+    if actors.is_empty() || actors.len() > 100 {
+        return Err("InvalidRequest");
+    }
+    let mut out: Vec<String> = Vec::new();
+    for a in actors {
+        if *a == space.authority()
+            && matches!(get_access(a, caller), "owner" | "allowed")
+            && !out.iter().any(|x| x == a)
+        {
+            out.push((*a).to_owned());
+        }
+    }
+    Ok(out)
+}
+
+/// A repost's subject, for `getTimeline`: in the served space (an owner's
+/// alias mapped there first), held, a post, and shown to the caller; public,
+/// with no block the app knows of between the caller and its author;
+/// anything else, left out.
+fn subject_ok(
+    space: &SpaceRef,
+    held: &[(SpaceRecordUri, DMap, Option<u64>)],
+    target: &Target,
+    read: &dyn Fn(&SpaceRecordUri) -> PrivateRead,
+    caller: &str,
+) -> bool {
+    let is_held = |u: &SpaceRecordUri| held.iter().any(|(h, _, _)| h == u);
+    let inside = match target {
+        Target::Hidden(u) => Some(u.clone()),
+        Target::Public(p) if p.did == space.authority() => space
+            .record(&p.did, &p.collection, &p.rkey)
+            .ok()
+            .filter(is_held),
+        Target::Public(_) => None,
+    };
+    match (inside, target) {
+        (Some(u), _) => {
+            u.space() == space
+                && u.collection() == BSKY_POST
+                && is_held(&u)
+                && read(&u) == PrivateRead::Shown
+        }
+        (None, Target::Public(p)) => {
+            AppCtx.blocked(caller, &p.did) == Tri::No
+                && AppInputs.list_blocked(caller, &p.did) == Tri::No
+        }
+        (None, _) => false,
+    }
+}
+
+fn encode_cursor(at: i64, uri: &str) -> String {
+    URL_SAFE_NO_PAD.encode(format!("{at}|{uri}"))
+}
+
+fn decode_cursor(c: &str) -> Option<(i64, String)> {
+    let raw = String::from_utf8(URL_SAFE_NO_PAD.decode(c).ok()?).ok()?;
+    let (at, uri) = raw.split_once('|')?;
+    Some((at.parse().ok()?, uri.to_owned()))
+}
+
+type Page = (Vec<(String, String)>, Option<String>);
+
+/// The stand-in's `getTimeline {limit?, cursor?}` for `caller`, from the
+/// records of its last sync: the posts and reposts by accounts that feed the
+/// caller (`feeds`), each shown to it by `private_read` and, for a repost,
+/// with its subject checked; ordered by `(sortAt, uri)` descending, with
+/// `sortAt` from the app's first sightings. Items are `(uri, sortAt)`. The
+/// cursor is the last returned item's position, present exactly on a full
+/// page, and everything is checked again on every page.
+fn get_timeline(
+    space: &SpaceRef,
+    caller: &str,
+    limit: Option<i64>,
+    cursor: Option<&str>,
+) -> Result<Page, &'static str> {
+    let limit = limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err("InvalidRequest");
+    }
+    let after = match cursor {
+        Some(c) => Some(decode_cursor(c).ok_or("InvalidRequest")?),
+        None => None,
+    };
+    let rules = RULES.lock().unwrap().clone();
+    let held = HELD.lock().unwrap().clone();
+    let first = FIRST_SEEN_MS.lock().unwrap().clone();
+    let owner = space.authority();
+    let read =
+        |u: &SpaceRecordUri| private_read(Some(caller), u, rules.as_ref(), &AppInputs, &AppCtx);
+    // The space's owner is the only private account the app serves.
+    let feeding = |author: &str| {
+        author == owner && feeds(Some(caller), owner, rules.as_ref(), &AppInputs, &AppCtx)
+    };
+    let mut items: Vec<(i64, String)> = Vec::new();
+    for (u, v, _) in &held {
+        if u.space() != space || !feeding(u.author()) || AppCtx.is_active(u.author()) != Tri::Yes {
+            continue;
+        }
+        let kind_ok = match validate_private_record(u, v) {
+            Ok(Some(PrivateRecord::Post(_))) => true,
+            Ok(Some(PrivateRecord::Repost(s))) => {
+                subject_ok(space, &held, &s.target, &read, caller)
+            }
+            _ => false,
+        };
+        if !kind_ok || read(u) != PrivateRead::Shown {
+            continue;
+        }
+        let created = match v.get("createdAt") {
+            Some(umbrae_core::drisl::Value::Text(t)) => t.as_str(),
+            _ => "",
+        };
+        let seen = first.get(&u.to_string()).copied().unwrap_or_else(now_ms);
+        items.push((sort_at(created, seen), u.to_string()));
+    }
+    items.sort_by(|a, b| b.cmp(a));
+    let page: Vec<(i64, String)> = items
+        .into_iter()
+        .filter(|it| after.as_ref().is_none_or(|c| it < c))
+        .take(limit as usize)
+        .collect();
+    let next = page
+        .last()
+        .filter(|_| page.len() == limit as usize)
+        .map(|(at, u)| encode_cursor(*at, u));
+    Ok((
+        page.into_iter()
+            .map(|(at, u)| (u, datetime_ms(at)))
+            .collect(),
+        next,
+    ))
 }
 
 /// The notifications since `n` reporting a write to `repo`'s repo, waiting
@@ -1856,6 +2078,16 @@ pub(crate) fn run(
         },
     );
 
+    timeline_checks(
+        pds,
+        dir,
+        &space,
+        &app_client,
+        report,
+        [&alice, &bob, &carol, &erin],
+        (a1, &bob_uri, &b_reply_cid, rp, p1),
+    )?;
+
     // ---- A public record naming the private URI: the PDS can't stop it,
     // and a client's leak check refuses to write one.
     let public_reply = json!({ "$type": BSKY_POST, "text": "public reply to a private post", "createdAt": CREATED, "reply": { "root": pref, "parent": pref } });
@@ -2017,6 +2249,431 @@ pub(crate) fn run(
             ))
         } else {
             Err(format!("{bad:?}"))
+        },
+    );
+    Ok(())
+}
+
+/// The private timeline and `getAdmitting`, at the stand-in app, from its
+/// own syncs of Alice's space and the public graph it indexes from the PDS.
+/// Erin is an approved follower here; Bob and Carol are outside. Everything
+/// written is removed at the end, so the flow after runs as before.
+fn timeline_checks(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    space: &SpaceRef,
+    app_client: &Client,
+    report: &mut Report,
+    [alice, bob, carol, erin]: [&Account; 4],
+    (a1, bob_uri, b_reply_cid, rp, p1): (&str, &SpaceRecordUri, &str, &str, &str),
+) -> Result<(), String> {
+    let dids = [
+        alice.did.as_str(),
+        bob.did.as_str(),
+        carol.did.as_str(),
+        erin.did.as_str(),
+    ];
+    let learn = || -> Result<(), String> {
+        let s = app_sync(pds, dir, space, app_client, false)?;
+        learn_approvals(space, &s);
+        learn_rules(space, &s);
+        index_public(pds, &dids)
+    };
+    let at = |coll: &str, k: &str| {
+        space
+            .record(&alice.did, coll, k)
+            .map(|u| u.to_string())
+            .unwrap_or_default()
+    };
+    let tl = |who: &Account| get_timeline(space, &who.did, Some(100), None);
+    let pos = |items: &[(String, String)], uri: &str| items.iter().position(|(u, _)| u == uri);
+    let post_at =
+        |text: &str, when: &str| json!({ "$type": BSKY_POST, "text": text, "createdAt": when });
+    const DAY: i64 = 86_400_000;
+
+    // A future-dated post, first seen now; a second later, a post and two
+    // reposts dated now: of Alice's reply to Bob, and of Bob's reply, whose
+    // author no longer passes. Then an old public post, moved in.
+    let (fut_k, new_k, ra_k, rb_k, old_k) = (
+        "3mbpaaaaaaa4a",
+        "3mbpaaaaaaa4b",
+        "3mbpaaaaaaa4c",
+        "3mbpaaaaaaa4d",
+        "3mbpaaaaaaa4e",
+    );
+    let fut_at = datetime_ms(now_ms() + 365 * DAY);
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![screate(
+            BSKY_POST,
+            fut_k,
+            &post_at("from the future", &fut_at),
+        )],
+        None,
+    )?
+    .ok("the future-dated post")?;
+    learn()?;
+    std::thread::sleep(Duration::from_millis(1100));
+    let new_at = datetime_ms(now_ms());
+    let a1_cid = space_get(pds, alice, space, BSKY_POST, a1)?.json()["cid"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let repost_of = |uri: &str, cid: &str| json!({ "$type": BSKY_REPOST, "subject": { "uri": uri, "cid": cid }, "createdAt": new_at });
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![
+            screate(BSKY_POST, new_k, &post_at("just now", &new_at)),
+            screate(BSKY_REPOST, ra_k, &repost_of(&at(BSKY_POST, a1), &a1_cid)),
+            screate(
+                BSKY_REPOST,
+                rb_k,
+                &repost_of(&bob_uri.to_string(), b_reply_cid),
+            ),
+        ],
+        None,
+    )?
+    .ok("the new post and reposts")?;
+    let old_at = datetime_ms(now_ms() - 30 * DAY);
+    pub_create(
+        pds,
+        alice,
+        BSKY_POST,
+        old_k,
+        &post_at("an old public post", &old_at),
+    )?;
+    let moved = move_in(pds, alice, space, &[(BSKY_POST, old_k)])?;
+    learn()?;
+
+    let (fut, new, ra, rb, old, rp_u, p1_u) = (
+        at(BSKY_POST, fut_k),
+        at(BSKY_POST, new_k),
+        at(BSKY_REPOST, ra_k),
+        at(BSKY_REPOST, rb_k),
+        at(BSKY_POST, old_k),
+        at(BSKY_REPOST, rp),
+        at(BSKY_POST, p1),
+    );
+    let erin_tl = tl(erin);
+    let alice_tl = tl(alice);
+    let (items, cursor) = erin_tl.clone().map_err(|e| e.to_string())?;
+    let sort = |u: &str| items.iter().find(|(x, _)| x == u).map(|(_, s)| s.clone());
+    let fut_seen = FIRST_SEEN_MS
+        .lock()
+        .unwrap()
+        .get(&fut)
+        .map(|ms| datetime_ms(*ms));
+    let ordered = items
+        .windows(2)
+        .all(|w| (&w[0].1, &w[0].0) > (&w[1].1, &w[1].0));
+    let only_alices = items.iter().all(|(u, _)| {
+        SpaceRecordUri::parse(u).is_ok_and(|x| {
+            x.author() == alice.did
+                && (x.collection() == BSKY_POST || x.collection() == BSKY_REPOST)
+        })
+    });
+    let order_ok = matches!(
+        (pos(&items, &new), pos(&items, &ra), pos(&items, &fut), pos(&items, &old)),
+        (Some(n), Some(r), Some(f), Some(o)) if n < f && r < f && f < o
+    );
+    // The left-out repost is a valid record of Alice's, held by the app;
+    // only its subject, Bob's reply, isn't shown to Erin.
+    let rb_valid = HELD.lock().unwrap().iter().any(|(u, v, _)| {
+        u.to_string() == rb
+            && matches!(
+                validate_private_record(u, v),
+                Ok(Some(PrivateRecord::Repost(_)))
+            )
+    });
+    let rb_subject = private_read(
+        Some(&erin.did),
+        bob_uri,
+        RULES.lock().unwrap().as_ref(),
+        &AppInputs,
+        &AppCtx,
+    );
+    let erin_follows = private_following(
+        Some(&erin.did),
+        &alice.did,
+        RULES.lock().unwrap().as_ref(),
+        &AppInputs,
+        &AppCtx,
+    );
+    report.check(
+        "private timeline: Erin, an approved follower, gets Alice's posts and reposts newest first by (sortAt, uri): a post dated now above a future-dated one seen a second earlier (its sortAt its first sighting), and a moved old post at its own createdAt; the repost of Bob's reply (he no longer passes) is left out, the repost of Carol's public post kept; nobody else's records, no likes or gates; Alice's own timeline is the same",
+        if moved.delete.status == 200
+            && erin_follows
+            && following(&alice.did, &erin.did)
+            && ordered
+            && only_alices
+            && order_ok
+            && pos(&items, &rb).is_none()
+            && rb_valid
+            && rb_subject == PrivateRead::NotFound
+            && pos(&items, &rp_u).is_some()
+            && pos(&items, &p1_u).is_some()
+            && sort(&new) == Some(new_at.clone())
+            && sort(&old) == Some(old_at.clone())
+            && sort(&fut) == fut_seen
+            && sort(&fut) != Some(fut_at.clone())
+            && cursor.is_none()
+            && alice_tl == erin_tl
+        {
+            Ok(format!("{} item(s); future-dated at {:?}", items.len(), sort(&fut)))
+        } else {
+            Err(format!("erin {erin_tl:?}; alice {alice_tl:?}; follows {erin_follows}; ordered {ordered}; only alice's {only_alices}; order {order_ok}; fut seen {fut_seen:?}; rb valid {rb_valid} subject {rb_subject:?}"))
+        },
+    );
+
+    // Pages of 3 join to the whole, with a cursor exactly on full pages,
+    // each the last item's position.
+    let mut joined = Vec::new();
+    let mut c: Option<String> = None;
+    let mut pages_ok = true;
+    for _ in 0..50 {
+        let (page, next) =
+            get_timeline(space, &erin.did, Some(3), c.as_deref()).map_err(|e| e.to_string())?;
+        let last = page.last().cloned();
+        pages_ok &= next.is_some() == (page.len() == 3);
+        if let (Some(n), Some((u, s))) = (&next, &last) {
+            pages_ok &= decode_cursor(n).map(|(ms, x)| (datetime_ms(ms), x))
+                == Some((s.clone(), u.clone()));
+        }
+        joined.extend(page);
+        c = next;
+        if c.is_none() {
+            break;
+        }
+    }
+    let bad_cursor = get_timeline(space, &erin.did, Some(3), Some("not a cursor"));
+    let limits = (
+        get_timeline(space, &erin.did, Some(0), None),
+        get_timeline(space, &erin.did, Some(101), None),
+    );
+    report.check(
+        "private timeline: pages of 3 join to exactly the whole timeline; a cursor comes back exactly on a full page and is that page's last item's position; a malformed cursor and limits 0 and 101 are InvalidRequest",
+        if pages_ok
+            && c.is_none()
+            && joined == items
+            && bad_cursor == Err("InvalidRequest")
+            && limits == (Err("InvalidRequest"), Err("InvalidRequest"))
+        {
+            Ok(format!("{} item(s) joined", joined.len()))
+        } else {
+            Err(format!("pages ok {pages_ok}; joined {joined:?}; bad {bad_cursor:?}; limits {limits:?}"))
+        },
+    );
+
+    // Carol is outside the rules: nothing. Alice's rules then admit those
+    // she follows, and she follows Carol publicly: Carol is admitted, but
+    // not fed until she follows Alice publicly too.
+    let empty: Page = (vec![], None);
+    let carol_out = (
+        get_admitting(space, &carol.did, &[&alice.did, &bob.did, &carol.did]),
+        tl(carol),
+    );
+    let two_rules = json!({ "$type": PRIVATE_RULES, "allow": [
+        { "$type": PRIVATE_RULE_APPROVED_FOLLOWERS }, { "$type": PRIVATE_RULE_FOLLOWING } ],
+        "createdAt": CREATED });
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![supdate(PRIVATE_RULES, SELF_RKEY, &two_rules)],
+        None,
+    )?
+    .ok("rules with #following")?;
+    let (af_k, cf_k) = ("3mbpaaaaaaa4f", "3mbpaaaaaaa4g");
+    let follow =
+        |subject: &str| json!({ "$type": BSKY_FOLLOW, "subject": subject, "createdAt": CREATED });
+    pub_create(pds, alice, BSKY_FOLLOW, af_k, &follow(&carol.did))?;
+    learn()?;
+    let rules_now = RULES.lock().unwrap().clone().map(|r| r.allow);
+    let carol_admitted = (
+        get_admitting(space, &carol.did, &[&alice.did]),
+        get_access(&alice.did, &carol.did),
+        following(&alice.did, &carol.did),
+        tl(carol),
+    );
+    pub_create(pds, carol, BSKY_FOLLOW, cf_k, &follow(&alice.did))?;
+    learn()?;
+    let carol_fed = tl(carol);
+    let indexed = PUBLIC_FOLLOWS.lock().unwrap().clone();
+    report.check(
+        "private timeline: Carol, outside the rules, gets nothing from getAdmitting or getTimeline; once Alice's rules admit those she follows and she follows Carol publicly, Carol is allowed and admitted, not following, and her timeline is still empty; once Carol follows Alice publicly, she gets Alice's timeline",
+        if carol_out == (Ok(vec![]), Ok(empty.clone()))
+            && rules_now == Some(vec![Rule::ApprovedFollowers, Rule::Following])
+            && indexed.contains(&(alice.did.clone(), carol.did.clone()))
+            && indexed.contains(&(carol.did.clone(), alice.did.clone()))
+            && carol_admitted
+                == (Ok(vec![alice.did.clone()]), "allowed", false, Ok(empty.clone()))
+            && carol_fed.as_ref().map(|(i, _)| i) == Ok(&items)
+        {
+            Ok(format!("carol fed {} item(s)", items.len()))
+        } else {
+            Err(format!("out {carol_out:?}; rules {rules_now:?}; indexed {indexed:?}; admitted {carol_admitted:?}; fed {carol_fed:?}"))
+        },
+    );
+
+    // Blocks: Erin blocks Carol publicly, and the repost of Carol's post
+    // drops out; Erin blocks Alice, and everything does; Alice hidden-blocks
+    // Erin, and everything does too. Each lifted, the timeline is back.
+    let (bc_k, ba_k) = ("3mbpaaaaaaa4h", "3mbpaaaaaaa4i");
+    let block =
+        |subject: &str| json!({ "$type": BSKY_BLOCK, "subject": subject, "createdAt": CREATED });
+    let unblock = |who: &Account, k: &str| -> Result<(), String> {
+        pds.post(
+            "com.atproto.repo.deleteRecord",
+            &json!({ "repo": who.did, "collection": BSKY_BLOCK, "rkey": k }),
+            &who.auth(),
+        )?
+        .ok("deleting a block")?;
+        Ok(())
+    };
+    pub_create(pds, erin, BSKY_BLOCK, bc_k, &block(&carol.did))?;
+    learn()?;
+    let without_rp: Vec<_> = items.iter().filter(|(u, _)| *u != rp_u).cloned().collect();
+    let blocks_carol = tl(erin);
+    unblock(erin, bc_k)?;
+    pub_create(pds, erin, BSKY_BLOCK, ba_k, &block(&alice.did))?;
+    learn()?;
+    let blocks_alice = (get_admitting(space, &erin.did, &[&alice.did]), tl(erin));
+    unblock(erin, ba_k)?;
+    learn()?;
+    let lifted = tl(erin);
+    let blocks = blocks_space(&alice.did).map_err(|e| e.to_string())?;
+    let hb_k = "3mbpaaaaaaa4j";
+    pds.post(
+        "com.atproto.space.putRecord",
+        &json!({ "space": blocks.to_string(), "repo": alice.did, "collection": BSKY_BLOCK,
+            "rkey": hb_k, "record": block(&erin.did) }),
+        &alice.auth(),
+    )?
+    .ok("Alice's hidden block of Erin")?;
+    let hidden_now = |who: &Account| -> Result<BTreeSet<String>, String> {
+        let held = sync(pds, dir, &blocks, who, Some(&app_client.attest(&who.did)))?;
+        let recs: Vec<(SpaceRecordUri, _)> = held
+            .repos
+            .iter()
+            .flat_map(|(did, rs)| {
+                rs.iter().filter_map(|r| {
+                    blocks
+                        .record(did, &r.collection, &r.rkey)
+                        .ok()
+                        .map(|u| (u, r.value.clone()))
+                })
+            })
+            .collect();
+        Ok(hidden_blocks(&blocks, recs.iter().map(|(u, v)| (u, v))))
+    };
+    let set = hidden_now(alice)?;
+    *HIDDEN.lock().unwrap() = Some((alice.did.clone(), set.clone()));
+    let hidden = (get_admitting(space, &erin.did, &[&alice.did]), tl(erin));
+    let alice_still = tl(alice);
+    pds.post(
+        "com.atproto.space.deleteRecord",
+        &json!({ "space": blocks.to_string(), "repo": alice.did, "collection": BSKY_BLOCK, "rkey": hb_k }),
+        &alice.auth(),
+    )?
+    .ok("lifting the hidden block")?;
+    let after_set = hidden_now(alice)?;
+    *HIDDEN.lock().unwrap() = None;
+    let after_hidden = tl(erin);
+    report.check(
+        "private timeline: Erin's public block of Carol drops only the repost of Carol's post; her public block of Alice empties getAdmitting and the timeline; Alice's hidden block of Erin, synced from her block space, does too while Alice's own timeline stays; each lifted, Erin's timeline is whole again",
+        if blocks_carol.as_ref().map(|(i, _)| i) == Ok(&without_rp)
+            && blocks_alice == (Ok(vec![]), Ok(empty.clone()))
+            && lifted.as_ref().map(|(i, _)| i) == Ok(&items)
+            && set.contains(&erin.did)
+            && hidden == (Ok(vec![]), Ok(empty.clone()))
+            && alice_still.as_ref().map(|(i, _)| i) == Ok(&items)
+            && !after_set.contains(&erin.did)
+            && after_hidden.as_ref().map(|(i, _)| i) == Ok(&items)
+        {
+            Ok(format!("{} item(s) without the repost", without_rp.len()))
+        } else {
+            Err(format!("carol {blocks_carol:?}; alice {blocks_alice:?}; lifted {lifted:?}; hidden {set:?} {hidden:?}; alice {alice_still:?}; after {after_set:?} {after_hidden:?}"))
+        },
+    );
+
+    // getAdmitting: the order asked, no duplicates, only accounts private
+    // here, the caller itself included; 0 and 101 actors refused.
+    let many = vec![alice.did.as_str(); 101];
+    let adm = (
+        get_admitting(
+            space,
+            &erin.did,
+            &[&bob.did, &alice.did, &erin.did, &alice.did, &carol.did],
+        ),
+        get_admitting(space, &alice.did, &[&erin.did, &alice.did]),
+        get_admitting(space, &erin.did, &[]),
+        get_admitting(space, &erin.did, &many),
+    );
+    let want = (
+        Ok(vec![alice.did.clone()]),
+        Ok(vec![alice.did.clone()]),
+        Err("InvalidRequest"),
+        Err("InvalidRequest"),
+    );
+    report.check(
+        "private timeline: getAdmitting answers Erin with Alice once (no duplicates, no public accounts, Erin not private here) and Alice with herself; 0 and 101 actors are InvalidRequest",
+        if adm == want {
+            Ok(format!("{:?}", adm.0))
+        } else {
+            Err(format!("{adm:?}"))
+        },
+    );
+
+    // Back as it was: the rules, the follows and the records go.
+    space_writes(
+        pds,
+        alice,
+        space,
+        vec![
+            supdate(
+                PRIVATE_RULES,
+                SELF_RKEY,
+                &json!({ "$type": PRIVATE_RULES,
+                    "allow": [{ "$type": PRIVATE_RULE_APPROVED_FOLLOWERS }], "createdAt": CREATED }),
+            ),
+            sdelete(BSKY_POST, fut_k),
+            sdelete(BSKY_POST, new_k),
+            sdelete(BSKY_REPOST, ra_k),
+            sdelete(BSKY_REPOST, rb_k),
+            sdelete(BSKY_POST, old_k),
+        ],
+        None,
+    )?
+    .ok("removing the timeline's records")?;
+    for (who, k) in [(alice, af_k), (carol, cf_k)] {
+        pds.post(
+            "com.atproto.repo.deleteRecord",
+            &json!({ "repo": who.did, "collection": BSKY_FOLLOW, "rkey": k }),
+            &who.auth(),
+        )?
+        .ok("deleting a follow")?;
+    }
+    learn()?;
+    let back = tl(erin);
+    let restored = RULES.lock().unwrap().clone().map(|r| r.allow);
+    let graph_empty =
+        PUBLIC_FOLLOWS.lock().unwrap().is_empty() && PUBLIC_BLOCKS.lock().unwrap().is_empty();
+    report.check(
+        "private timeline: cleaned up: the rules are approved followers again, the public graph the app indexes is empty, and Erin's timeline has none of the added records and still follows",
+        match &back {
+            Ok((i, _))
+                if restored == Some(vec![Rule::ApprovedFollowers])
+                    && graph_empty
+                    && [&fut, &new, &ra, &old].iter().all(|u| pos(i, u.as_str()).is_none())
+                    && following(&alice.did, &erin.did) =>
+            {
+                Ok(format!("{} item(s)", i.len()))
+            }
+            other => Err(format!("{other:?}; rules {restored:?}; graph empty {graph_empty}")),
         },
     );
     Ok(())

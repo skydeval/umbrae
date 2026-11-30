@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.10] - 2026-11-30
+
+Private posts in a Following feed. With one call per serving app, a client can show the private accounts the caller follows, instead of reading each account's declaration and calling `listRecords` once per account.
+
+### Added
+- `tools.umbrae.private.getAdmitting {actors}` (`PRIVATE_GET_ADMITTING`, 1 to 100 DIDs) → `{admitting}`: the accounts private at this app for which `getAccess` would answer `owner` or `allowed`, in the order asked, without duplicates. An account left out could be public, not served here, outside the rules, `requested` or `blocked`, and nothing tells these apart.
+- `tools.umbrae.private.getTimeline {limit?, cursor?}` (`PRIVATE_GET_TIMELINE`) → `{items: [{record, sortAt}], cursor?}`, newest first, with `getRecords`' `#record`:
+  - **What's in it:** posts and reposts in any private space the app serves, by the accounts that feed the caller. Each item must be shown to the caller by `private_read`. A repost is left out when its subject is a post here the caller can't see, or a public post whose author has a block with the caller that the app knows of.
+  - **Who feeds it:** the caller itself, and the private accounts that admit it and that it follows, as an approved follower or with a public follow. Another rule admitting the caller isn't enough.
+  - **Order:** by `(sortAt, uri)`, descending.
+  - **Cursor:** only the last item's position, present exactly on a full page.
+- `umbrae::private::feeds`, `private_following` (0.10.7's `following`, false for the owner), `sort_at(createdAt, first_seen_ms)` (the earlier of `createdAt` and the app's wall-clock first sighting, so a future-dated record doesn't jump to the top) and `datetime_ms`.
+- Interop coverage on both PDSes, at the stand-in app, from its own syncs and a public-graph index it reads from the PDS:
+  - an approved follower's timeline holds the owner's posts and reposts newest first, and the owner's own timeline matches it;
+  - a post dated now sits above a future-dated one seen a second earlier, and a moved old post sits at its `createdAt`;
+  - a valid repost of a reply whose author no longer passes is left out;
+  - pages of 3 join to the whole, and a malformed cursor and limits 0 and 101 are refused;
+  - an account admitted only by `#following` is in `getAdmitting` but gets an empty timeline until it follows publicly;
+  - a public block of a repost's subject author drops only that repost;
+  - a public block of the owner, or the owner's hidden block, empties both `getAdmitting` and the timeline;
+  - `getAdmitting` keeps the order asked and drops duplicates, and 0 or 101 actors are refused.
+
+### Changed
+- Docs: private-accounts.md has the timeline: who feeds it, which records, blocks and mutes (the client applies mutes and the viewer's own hidden blocks), order and cursor. Lexicons are republished with this release.
+
 ## [0.10.9] - 2026-11-29
 
 ### Fixed
@@ -442,7 +467,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.9...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.10...HEAD
+[0.10.10]: https://github.com/skydeval/umbrae/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/skydeval/umbrae/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/skydeval/umbrae/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/skydeval/umbrae/compare/v0.10.6...v0.10.7

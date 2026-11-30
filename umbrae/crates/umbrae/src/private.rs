@@ -47,6 +47,13 @@
 //! behind are `listRequests`' departures ([`departed_approvals`]), which the
 //! owner's client deletes by key.
 //!
+//! `getTimeline` gives a caller the posts and reposts of the private
+//! accounts that feed it ([`feeds`]): itself, and those it may see and
+//! follows, as an approved follower ([`private_following`]) or publicly.
+//! Each item must also be shown by [`private_read`] in its own space. Items
+//! sort by [`sort_at`], the earlier of `createdAt` and the app's first
+//! sighting, then by URI, newest first.
+//!
 //! Going public moves the owner's records back, except those that must
 //! stay: the rules and approvals, every record by another account, and any owner's record that
 //! names, even through another, a record that stays ([`stays_private`]).
@@ -121,6 +128,82 @@ fn passes(rule: &Rule, viewer: &str, owner: &str, inputs: &impl PrivateInputs) -
         }
         _ => false,
     }
+}
+
+/// Whether `viewer` follows `owner` as `getAccess`' `following` says: it
+/// may see the owner's records, isn't the owner, the rules hold
+/// `#approvedFollowers` (or there's no rules record), and an approval of it
+/// counts (`approved_follower`, after unfollows). Another rule admitting it
+/// doesn't make it a follower.
+pub fn private_following(
+    viewer: Option<&str>,
+    owner: &str,
+    rules: Option<&Rules>,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> bool {
+    let has_rule = rules.is_none_or(|r| r.allow.contains(&Rule::ApprovedFollowers));
+    viewer.is_some_and(|v| {
+        v != owner
+            && has_rule
+            && can_view_private(viewer, owner, rules, inputs, ctx)
+            && inputs.approved_follower(owner, v) == Tri::Yes
+    })
+}
+
+/// Whether private account `owner` feeds `viewer`'s `getTimeline`: it's
+/// the viewer itself, or the viewer may see it now and follows it, as an
+/// approved follower ([`private_following`]) or with a public follow
+/// (`follows(viewer, owner)`). Being admitted by another rule isn't enough.
+/// `rules` are the owner's own.
+pub fn feeds(
+    viewer: Option<&str>,
+    owner: &str,
+    rules: Option<&Rules>,
+    inputs: &impl PrivateInputs,
+    ctx: &impl ViewContext,
+) -> bool {
+    let Some(v) = viewer else {
+        return false;
+    };
+    v == owner
+        || (can_view_private(viewer, owner, rules, inputs, ctx)
+            && (private_following(viewer, owner, rules, inputs, ctx)
+                || inputs.follows(v, owner) == Tri::Yes))
+}
+
+/// A timeline item's `sortAt`, in Unix milliseconds: the earlier of its
+/// `createdAt` and `first_seen_ms`, the app's wall clock when it first saw
+/// the record (by URI). A moved or backdated record sits at its
+/// `createdAt`; a future-dated one at its first sighting. A `createdAt`
+/// that doesn't parse gives the first sighting.
+pub fn sort_at(created_at: &str, first_seen_ms: i64) -> i64 {
+    crate::labeler::parse_datetime_ns(created_at)
+        .and_then(|ns| i64::try_from(ns.div_euclid(1_000_000)).ok())
+        .map_or(first_seen_ms, |c| c.min(first_seen_ms))
+}
+
+/// Unix milliseconds as an atproto datetime in UTC, to the millisecond:
+/// `YYYY-MM-DDTHH:MM:SS.sssZ`.
+pub fn datetime_ms(ms: i64) -> String {
+    let (days, rem) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    // Civil from days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3_600_000,
+        rem / 60_000 % 60,
+        rem / 1000 % 60,
+        rem % 1000
+    )
 }
 
 /// Whether a record in a private space, which passed
@@ -1119,6 +1202,112 @@ mod tests {
         assert!(gone.is_empty());
         let (set, _) = run(&rs, &unfollows);
         assert!(!set.contains(DAN));
+    }
+
+    #[test]
+    fn who_feeds_a_timeline() {
+        // Bob is an approved follower; Carol is admitted only because Alice
+        // follows her; Dan follows Alice publicly and passes by #following.
+        let inputs = Inputs {
+            followers: vec![BOB],
+            follows: vec![(ALICE, CAROL), (ALICE, DAN), (DAN, ALICE)],
+            ..Inputs::default()
+        };
+        let r = rules(vec![Rule::ApprovedFollowers, Rule::Following]);
+        let feeds_ =
+            |v: &str, r: Option<&Rules>, i: &Inputs, c: &Ctx| feeds(Some(v), ALICE, r, i, c);
+        let follows_ = |v: &str, r: Option<&Rules>, i: &Inputs, c: &Ctx| {
+            private_following(Some(v), ALICE, r, i, c)
+        };
+        // The owner feeds itself, whatever its rules, but isn't "following".
+        assert!(feeds_(ALICE, Some(&rules(vec![])), &inputs, &OK));
+        assert!(!follows_(ALICE, Some(&r), &inputs, &OK));
+        // An approved follower.
+        assert!(follows_(BOB, Some(&r), &inputs, &OK));
+        assert!(feeds_(BOB, Some(&r), &inputs, &OK));
+        // Admitted only by #following: it may see, but isn't fed.
+        assert!(sees(CAROL, Some(&r), &inputs, &OK));
+        assert!(!follows_(CAROL, Some(&r), &inputs, &OK));
+        assert!(!feeds_(CAROL, Some(&r), &inputs, &OK));
+        // A public follower who may see.
+        assert!(!follows_(DAN, Some(&r), &inputs, &OK));
+        assert!(feeds_(DAN, Some(&r), &inputs, &OK));
+        // A public follow alone grants nothing: Dan outside the rules.
+        let only_followers = rules(vec![Rule::ApprovedFollowers]);
+        assert!(!feeds_(DAN, Some(&only_followers), &inputs, &OK));
+        // Rules without #approvedFollowers: Bob's approval makes him neither
+        // a follower nor admitted.
+        let only_following = rules(vec![Rule::Following]);
+        assert!(!follows_(BOB, Some(&only_following), &inputs, &OK));
+        assert!(!feeds_(BOB, Some(&only_following), &inputs, &OK));
+        // No rules record: approved followers alone.
+        assert!(follows_(BOB, None, &inputs, &OK));
+        assert!(!feeds_(DAN, None, &inputs, &OK));
+        // Unfollowed: the app's approved_follower answers no.
+        let unfollowed = Inputs {
+            followers: vec![],
+            ..Inputs::default()
+        };
+        assert!(!feeds_(BOB, Some(&r), &unfollowed, &OK));
+        // Blocked either way, or list-blocked: not fed, follower or not.
+        let blocked = Ctx {
+            blocked: vec![(BOB, ALICE), (ALICE, DAN)],
+            inactive: vec![],
+        };
+        assert!(!feeds_(BOB, Some(&r), &inputs, &blocked));
+        assert!(!follows_(BOB, Some(&r), &inputs, &blocked));
+        assert!(!feeds_(DAN, Some(&r), &inputs, &blocked));
+        let lb = Inputs {
+            followers: vec![BOB],
+            list_blocks: vec![(ALICE, BOB)],
+            ..Inputs::default()
+        };
+        assert!(!feeds_(BOB, Some(&r), &lb, &OK));
+        // Unknown answers fail closed.
+        let unsure = Inputs {
+            followers: vec![BOB],
+            follows: vec![(DAN, ALICE)],
+            unknown: vec![BOB, DAN],
+            ..Inputs::default()
+        };
+        assert!(!feeds_(BOB, Some(&r), &unsure, &OK));
+        assert!(!feeds_(DAN, Some(&r), &unsure, &OK));
+        // Signed out: nothing.
+        assert!(!feeds(None, ALICE, Some(&r), &inputs, &OK));
+    }
+
+    #[test]
+    fn sort_at_is_the_earlier_of_created_and_first_seen() {
+        // 2026-11-14T10:00:00Z
+        let seen: i64 = 1_794_650_400_000;
+        // Moved or backdated: its createdAt.
+        assert_eq!(
+            sort_at("2026-11-04T10:00:00.000Z", seen),
+            seen - 10 * 86_400_000
+        );
+        // Future-dated: its first sighting, so it doesn't jump to the top.
+        assert_eq!(sort_at("2030-01-01T00:00:00Z", seen), seen);
+        // Offsets and fractions are honored.
+        assert_eq!(sort_at("2026-11-14T15:29:59.250+05:30", seen), seen - 750);
+        assert_eq!(sort_at("2026-11-14T10:00:00.000000Z", seen), seen);
+        // Unparseable: its first sighting.
+        for bad in ["", "yesterday", "2026-11-14", "2026-11-14T10:00:00"] {
+            assert_eq!(sort_at(bad, seen), seen, "{bad:?}");
+        }
+        // Formatting, and the round trip.
+        assert_eq!(datetime_ms(seen), "2026-11-14T10:00:00.000Z");
+        assert_eq!(datetime_ms(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(datetime_ms(-1), "1969-12-31T23:59:59.999Z");
+        assert_eq!(datetime_ms(951_782_400_123), "2000-02-29T00:00:00.123Z");
+        for ms in [
+            0,
+            seen,
+            seen + 86_399_999,
+            951_782_400_123,
+            4_102_444_800_000,
+        ] {
+            assert_eq!(sort_at(&datetime_ms(ms), i64::MAX), ms);
+        }
     }
 
     #[test]

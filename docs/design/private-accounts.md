@@ -204,6 +204,51 @@ Records come raw, as `{uri, cid, author, value}`, for the viewer's own app or cl
 
 `listRecords`, whose records are all the owner's, answers a block either way with the owner as `app.bsky.feed.getAuthorFeed` does: `BlockedByActor` or `BlockedActor`.
 
+### Timeline
+
+So a Following feed needn't call `listRecords` once per account, the app serves two more methods, called and authenticated like the read surface:
+
+| Method | Params | Returns |
+|---|---|---|
+| `tools.umbrae.private.getAdmitting` | `actors` (1 to 100 DIDs) | `{admitting}`: those private here for which `getAccess` would answer `owner` or `allowed`, in the order asked, without duplicates |
+| `tools.umbrae.private.getTimeline` | `limit?` (1 to 100, default 50), `cursor?` | `{items: [{record, sortAt}], cursor?}`, newest first; `record` is `getRecords`' `#record` |
+
+**`getAdmitting` reveals less than `getAccess`.** An account that's left out may be public, not served here, outside the rules, `requested` or `blocked`, and nothing tells these apart. An input the app can't answer leaves it out.
+
+**Who feeds a timeline** (`feeds(viewer, owner, rules, inputs, ctx)`):
+- the caller's own private account, as on Bluesky's Following feed;
+- a private account here that the caller may see now **and follows**, either as an approved follower (`following`, `private_following`) or with a public `app.bsky.graph.follow` from the app's public graph.
+
+Being admitted by `#following`, `#mutuals` or `#list` alone isn't enough. A hidden follow doesn't feed, since the app can't read only-me.
+
+**Items** are the posts (replies included) and reposts written by a feeding account, in any private space the app serves. That includes another owner's space, where its replies and its reposts of that owner's posts live. Each item:
+- validates;
+- is `Shown` by `private_read` under its own space's rules;
+- isn't taken down;
+- has an active author.
+
+A repost's subject must also pass:
+- **a record in a private space here** (an owner's alias mapped first): held, a post, not taken down, and `Shown` to the caller;
+- **a public record:** no block the app knows of between the caller and its author. The client drops a repost whose subject doesn't hydrate;
+- **anything else:** left out.
+
+No gate rule is added: the client renders gates from the records, as elsewhere on the read surface.
+
+**Blocks and mutes:**
+- The app applies the blocks it knows, as on the read surface.
+- The client applies the viewer's mutes, its own hidden blocks and its mod-list subscriptions, which the app can't read.
+
+**Order:** `sortAt` is `sort_at(createdAt, firstSeen)`, the earlier of the two.
+- `firstSeen` is the app's wall clock (UTC) at its first sighting of the record, by URI. That's not the unfollow order, which can't be compared with a datetime.
+- So a moved or backdated record sits at its `createdAt`, and a future-dated one at its first sighting. A `createdAt` that doesn't parse gives `firstSeen`. A repost sorts by its own `createdAt`.
+- `sortAt` is output with `datetime_ms`, to the millisecond. Items are ordered by `(sortAt, uri)`, descending.
+
+**The cursor is only a position:** the last returned item's `(sortAt, uri)`, present exactly when the page is full. Everything is checked again, live, on every page. A malformed cursor is `InvalidRequest`.
+
+**Several apps:** each serves only its own spaces. A client calls each serving app it knows of and merges them with the public timeline by `sortAt`, which for a public item is the earlier of its `createdAt` and `indexedAt`.
+
+Moderators get the ordinary answers here: these aren't moderation paths.
+
 ## Public face
 
 - **Declaration:** `tools.umbrae.private.declaration` at `self` in the owner's public repo, `{servingApp, createdAt}`. Others' clients learn the account is private and where to call the methods above.
@@ -230,6 +275,8 @@ The private space isn't a `tools.umbrae.space`, so the rules for spaces in gener
 - A follower removed from an account not yet migrated to approvals may keep access for up to 24 hours, while the app still counts its held copy of the followers space.
 - An older client that rewrites the rules may drop `approvalsInSpace`. Keep every client up to date.
 - Unfollows live at the serving app. If it goes away before the owner's client deletes the departures, a stale approval left behind counts again at the next app. The client deletes departures whenever it reads requests, so the window is short.
+- A public account's repost or reply inside a private space reaches no timeline, since only private accounts here feed. Neither do an account's interactions kept in other spaces once it goes public.
+- If the serving app loses its first sightings, a future-dated record moves down to its new sighting.
 
 ## Scopes
 

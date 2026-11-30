@@ -587,7 +587,7 @@ pub fn merge_label_homes<'a>(
 
 /// An atproto datetime as Unix nanoseconds. Assumes the string already
 /// passed lexicon validation; returns `None` otherwise.
-fn parse_datetime_ns(s: &str) -> Option<i128> {
+pub(crate) fn parse_datetime_ns(s: &str) -> Option<i128> {
     let b = s.as_bytes();
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, mo, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
