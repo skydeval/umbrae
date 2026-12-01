@@ -28,7 +28,8 @@
         "app.bsky.graph.verification",
         "tools.umbrae.feedGenerator",
         "tools.umbrae.starterpack",
-        "tools.umbrae.listOptOut"
+        "tools.umbrae.listOptOut",
+        "tools.umbrae.notificationPrefs"
       ]
     }
   }

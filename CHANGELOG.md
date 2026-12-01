@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.13] - 2026-11-30
+
+New-post notifications. An account chooses, in its only-me space, whether its serving app tells it about new posts in its groups and followers spaces, and in its communities too.
+
+### Added
+- `tools.umbrae.notificationPrefs` (`NOTIFICATION_PREFS`) at `self` in the owner's only-me space: `{newPosts?, createdAt, updatedAt?}`. `newPosts` has the known values `groups` (top-level posts in the groups and followers spaces the account can read) and `all` (those, plus its communities). `off`, a missing record, a missing `newPosts` or any other value mean nothing. The `tools.umbrae.space` space type lists the collection.
+- Validation: `Record::NotificationPrefs(NotificationPrefs)`, the space's authority's own, at `self`, in only-me, and refused anywhere else or by anyone else. `newPosts` is kept as written, at most 64 bytes. There's no hidden-URI rule, so later fields naming groups or communities won't make older readers drop the record. `NEW_POSTS_OFF`, `NEW_POSTS_GROUPS` and `NEW_POSTS_ALL`.
+- `umbrae::notify`:
+  - `NewPosts` (`parse`, `from_prefs`, `as_str`), with an unknown value read as `Off`, and `NewPosts::covers(space)`: a group or `followers` for `Groups`, community spaces as well for `All`, never only-me, the profile, the block space, `everyone`, a list space or a private space;
+  - `prefs_since_ms`: `updatedAt`, else `createdAt`;
+  - `PrefsHistory`, the versions an app has seen: a post notifies under the level in effect at its time, `sort_at(createdAt, firstSeen)`. A version takes effect at its boundary when that lies between the app's sighting of the version before it and its own sighting, and otherwise at its own sighting. So nothing from before the choice is notified, a stale or future boundary is held to what the app saw, and a change never erases earlier notifications;
+  - `new_post_shown`: a top-level post, not the account's own, in a space the level covers, not muted by a mute the app holds, and shown to the account by `can_view_record` now, so access, blocks either way, takedowns and active authors are checked at read time.
+- Interop coverage on both PDSes: the record at `self` in Alice's only-me syncs on her delegation, validates and reads as `groups`. Bob's write into her only-me, her copy in her group and one at a TID are each refused at the PDS or synced as invalid, and never read as a choice.
+
+### Changed
+- Docs: hidden-posts.md has new-post notifications: the levels, which spaces each reaches, the serving app's rules, the boundary and its history, and the known limits (`all` reaches only the communities the serving app manages). The only-me scope row in clients-and-apps.md names the collection; the all-of-Umbrae rows already cover it. communities.md, accounts.md and private-accounts.md say where it's read and that private notifications are unchanged. Lexicons are republished with this release.
+
 ## [0.10.12] - 2026-11-30
 
 ### Changed
@@ -502,7 +519,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.12...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.13...HEAD
+[0.10.13]: https://github.com/skydeval/umbrae/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/skydeval/umbrae/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/skydeval/umbrae/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/skydeval/umbrae/compare/v0.10.9...v0.10.10

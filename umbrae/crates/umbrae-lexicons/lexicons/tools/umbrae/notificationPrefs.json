@@ -1,0 +1,29 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.notificationPrefs",
+  "defs": {
+    "main": {
+      "type": "record",
+      "description": "The owner's notification choices for hidden content, at self in the owner's only-me space (key self), written only by its authority. The owner's serving app reads it there on the owner's delegation. A missing record, a missing newPosts or an unknown value all mean off.",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["createdAt"],
+        "properties": {
+          "newPosts": {
+            "type": "string",
+            "description": "New top-level posts by others, never the owner's own. groups: in the Umbrae groups and followers spaces the owner can read. all: those, plus the owner's communities. Authors the owner mutes, blocks or is blocked by are left out, and access is checked when notifications are read. Nothing from before the choice was set (updatedAt, else createdAt) is notified.",
+            "knownValues": ["off", "groups", "all"],
+            "maxLength": 64
+          },
+          "createdAt": { "type": "string", "format": "datetime" },
+          "updatedAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "Set to the time of each write after the first."
+          }
+        }
+      }
+    }
+  }
+}

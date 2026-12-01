@@ -310,6 +310,8 @@ So **a mention notifies only accounts the space's owner admits**, and nothing re
 - **Its own filters:** it applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. An app that holds the caller's mute subscriptions may apply them as well, in `listNotifications` and `getUnreadCount` alike. Otherwise `getUnreadCount` still counts muted items, so a client wanting an exact badge counts from the list.
 - **Gates:** they're the client's, as on the rest of the read surface. A reply or quote the gates refuse still notifies.
 
+**New posts:** these methods carry no new-post notifications. The account's choice (`tools.umbrae.notificationPrefs`, see [New-post notifications](hidden-posts.md#new-post-notifications)) lives in its only-me, read only by its own serving app, and covers groups, followers spaces and communities, not private spaces.
+
 ## Public face
 
 - **Declaration:** `tools.umbrae.private.declaration` at `self` in the owner's public repo, `{servingApp, createdAt}`. Others' clients learn the account is private and where to call the methods above.

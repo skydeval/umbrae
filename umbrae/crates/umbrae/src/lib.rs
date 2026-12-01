@@ -20,6 +20,9 @@
 //!   space or in the subject's own space; and `!takedown`.
 //! - [`private`]: private accounts: who passes the owner's rules, which
 //!   interactions count, and what stays inside when going public.
+//! - [`notify`]: new-post notifications: the owner's choice in
+//!   `tools.umbrae.notificationPrefs`, its history, and which posts it lets
+//!   through.
 //!
 //! Record validation lives in `umbrae-lexicons`; protocol primitives in
 //! `umbrae-core`.
@@ -28,6 +31,7 @@ pub mod access;
 pub mod community;
 pub mod labeler;
 pub mod list;
+pub mod notify;
 pub mod placement;
 pub mod private;
 pub mod profile;

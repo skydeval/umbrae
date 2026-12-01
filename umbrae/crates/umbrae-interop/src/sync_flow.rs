@@ -3,7 +3,8 @@
 //! sync a group in full, persist the cursor and credential, get a real
 //! `notifySpaceUpdate` when a member posts, sync incrementally from the
 //! restored cursor, and see a removed member leave the writer set. Then an
-//! only-me space with a bookmark, readable by its owner alone.
+//! only-me space with a bookmark, readable by its owner alone, and the
+//! owner's notification choice there.
 
 use crate::umbrae_flow::delegation;
 use crate::{Account, Pds, Report};
@@ -15,11 +16,12 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use umbrae::notify::NewPosts;
 use umbrae::space::{group_policy, group_space, only_me_space, ONLY_ME_SKEY};
 use umbrae::SPACE_TYPE;
 use umbrae_core::drisl::Value as D;
 use umbrae_core::Cid;
-use umbrae_lexicons::{Record, BOOKMARK, GROUP, GROUP_RKEY, POST};
+use umbrae_lexicons::{Record, BOOKMARK, GROUP, GROUP_RKEY, NOTIFICATION_PREFS, POST, SELF_RKEY};
 use umbrae_sync::notify::{self, Notification, Update};
 use umbrae_sync::{
     authorize, sync_space, Authorize, Checked, Credential, Identity, Method, Notify, RepoChange,
@@ -678,6 +680,151 @@ pub(crate) fn run(
                 "{policy_records} policy record(s); policy {:?}",
                 state.policy
             ))
+        },
+    );
+
+    notification_prefs(pds, report, &transport, &directory, alice, bob, &me, &space)
+}
+
+/// The notification choices: Alice's record at `self` in only-me, synced
+/// on her delegation, validated and read as `groups`. Bob's write into her
+/// only-me, her copy in her group and one at a TID in only-me are each
+/// refused at the PDS or synced as invalid, never read as a choice.
+#[allow(clippy::too_many_arguments)]
+fn notification_prefs(
+    pds: &Pds,
+    report: &mut Report,
+    transport: &Blocking<'_>,
+    directory: &Plc<'_>,
+    alice: &Account,
+    bob: &Account,
+    me: &umbrae_core::uri::SpaceRef,
+    group: &umbrae_core::uri::SpaceRef,
+) -> Result<(), String> {
+    const AT_TID: &str = "3mbaaaaaaad3b";
+    let record = json!({ "$type": NOTIFICATION_PREFS, "newPosts": "groups", "createdAt": CREATED });
+    let put = |who: &Account, space: &umbrae_core::uri::SpaceRef, rkey: &str| {
+        pds.post(
+            "com.atproto.space.createRecord",
+            &json!({ "space": space.to_string(), "repo": who.did, "collection": NOTIFICATION_PREFS,
+                "rkey": rkey, "record": record }),
+            &who.auth(),
+        )
+    };
+    // Every record of a full sync on Alice's delegation.
+    let full_sync = |space: &umbrae_core::uri::SpaceRef| -> Result<Vec<_>, String> {
+        let d = delegation(pds, &space.to_string(), alice)?;
+        let cred = block_on(authorize(
+            transport,
+            directory,
+            space,
+            Authorize {
+                delegation: &d,
+                attestation: None,
+                notify: None,
+            },
+            crate::now(),
+        ))
+        .map_err(|e| e.to_string())?;
+        let store = Store::new();
+        let (_, changes) = block_on(sync_space(
+            transport,
+            directory,
+            &cred,
+            &SpaceCursor::default(),
+            &lookup(&store),
+            crate::now(),
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(changes
+            .into_iter()
+            .flat_map(|c| match c {
+                RepoChange::Replaced { records, .. } => records,
+                _ => Vec::new(),
+            })
+            .filter(|r| r.uri.collection() == NOTIFICATION_PREFS)
+            .collect())
+    };
+
+    put(alice, me, SELF_RKEY)?.ok("notificationPrefs in only-me")?;
+    let held = full_sync(me)?;
+    let read: Vec<_> = held
+        .iter()
+        .filter_map(|r| match &r.checked {
+            Checked::Hidden(Record::NotificationPrefs(p)) if r.uri.rkey() == SELF_RKEY => {
+                Some(NewPosts::from_prefs(Some(p)))
+            }
+            _ => None,
+        })
+        .collect();
+    report.check(
+        "sync: Alice's notification choice at self in only-me syncs on her delegation, validates and reads as groups",
+        match read.as_slice() {
+            [NewPosts::Groups] => Ok("1 record, groups".into()),
+            other => Err(format!(
+                "read {other:?} from {:?}",
+                held.iter()
+                    .map(|r| format!("{} {:?}", r.uri, r.checked))
+                    .collect::<Vec<_>>()
+            )),
+        },
+    );
+
+    // The misplaced ones: each refused at the PDS, or stored and invalid.
+    let bobs = put(bob, me, SELF_RKEY)?;
+    let in_group = put(alice, group, SELF_RKEY)?;
+    let at_tid = put(alice, me, AT_TID)?;
+    let me_after = full_sync(me)?;
+    let group_after = full_sync(group)?;
+    let outcome = |status: u16, held: &[umbrae_sync::SyncedRecord], author: &str, rkey: &str| {
+        let found: Vec<_> = held
+            .iter()
+            .filter(|r| r.uri.author() == author && r.uri.rkey() == rkey)
+            .collect();
+        match (status, found.as_slice()) {
+            (200, [r]) if matches!(r.checked, Checked::Invalid(_)) => {
+                Ok("stored, invalid".to_owned())
+            }
+            (200, []) => Ok("stored, never synced".to_owned()),
+            (200, other) => Err(format!(
+                "stored and synced as {:?}",
+                other.iter().map(|r| &r.checked).collect::<Vec<_>>()
+            )),
+            (s, []) => Ok(format!("refused {s}")),
+            (s, other) => Err(format!("refused {s} yet synced {} record(s)", other.len())),
+        }
+    };
+    let results = [
+        (
+            "bob in alice's only-me",
+            outcome(bobs.status, &me_after, &bob.did, SELF_RKEY),
+        ),
+        (
+            "alice's group",
+            outcome(in_group.status, &group_after, &alice.did, SELF_RKEY),
+        ),
+        (
+            "only-me at a TID",
+            outcome(at_tid.status, &me_after, &alice.did, AT_TID),
+        ),
+    ];
+    let still_one = me_after
+        .iter()
+        .filter(|r| matches!(r.checked, Checked::Hidden(Record::NotificationPrefs(_))))
+        .count();
+    let detail = results
+        .iter()
+        .map(|(what, r)| match r {
+            Ok(s) | Err(s) => format!("{what}: {s}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    report.check(
+        "sync: a notification choice by a non-authority, in a group or at a TID is never read as a choice",
+        if still_one == 1 && results.iter().all(|(_, r)| r.is_ok()) {
+            Ok(detail)
+        } else {
+            Err(format!("{detail}; {still_one} valid in only-me"))
         },
     );
     Ok(())

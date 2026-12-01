@@ -19,6 +19,7 @@
 //! | `tools.umbrae.postgate` | detached and disabled quotes of a hidden post |
 //! | `tools.umbrae.feed` | an author-driven feed in a community |
 //! | `tools.umbrae.listSubscription` | a subscription to a list, in only-me |
+//! | `tools.umbrae.notificationPrefs` | the owner's notification choices, at `self` in only-me |
 //! | `tools.umbrae.listSpace` | the space type: one shared list |
 //! | `tools.umbrae.labeler` | the space type: one private labeler |
 //! | `tools.umbrae.label` | a label (the fields of `com.atproto.label.defs#label`) |
@@ -46,6 +47,7 @@ mod community;
 mod labeler;
 mod list;
 mod migrate;
+mod prefs;
 mod private;
 mod social;
 mod space_label;
@@ -66,6 +68,7 @@ pub use list::{
     validate_list_record, Exemption, ExemptionKind, List, ListAction, ListItem, ListOptOut,
     ListRecord, ListRef, Purpose, Starterpack, EXEMPTION_LABEL, EXEMPTION_LABELER, EXEMPTION_LIST,
 };
+pub use prefs::NotificationPrefs;
 pub use private::{validate_private_record, Approval, PrivatePost, PrivateRecord, Rule, Rules};
 pub use social::{
     Audience, Block, Follow, Postgate, Profile, ProfileLink, PronounSet, ReplyRule, Status,
@@ -95,6 +98,13 @@ pub const THREADGATE: &str = "tools.umbrae.threadgate";
 pub const POSTGATE: &str = "tools.umbrae.postgate";
 pub const FEED: &str = "tools.umbrae.feed";
 pub const LIST_SUBSCRIPTION: &str = "tools.umbrae.listSubscription";
+/// The owner's notification choices, at `self` in its only-me space.
+pub const NOTIFICATION_PREFS: &str = "tools.umbrae.notificationPrefs";
+/// The known values of `newPosts`. A missing record, a missing `newPosts`
+/// or any other value means off.
+pub const NEW_POSTS_OFF: &str = "off";
+pub const NEW_POSTS_GROUPS: &str = "groups";
+pub const NEW_POSTS_ALL: &str = "all";
 /// The spec's in-space label, written into the subject's own space.
 pub const SPACE_LABEL: &str = "com.atproto.label.record";
 /// The label value by which a space's authority takes a record down.
@@ -280,6 +290,10 @@ pub const LEXICONS: &[(&str, &str)] = &[
     (
         LIST_SUBSCRIPTION,
         include_str!("../lexicons/tools/umbrae/listSubscription.json"),
+    ),
+    (
+        NOTIFICATION_PREFS,
+        include_str!("../lexicons/tools/umbrae/notificationPrefs.json"),
     ),
     (
         LIST_SPACE_TYPE,
@@ -608,11 +622,34 @@ mod tests {
                 BSKY_VERIFICATION,
                 FEED_GENERATOR,
                 STARTERPACK,
-                LIST_OPT_OUT
+                LIST_OPT_OUT,
+                NOTIFICATION_PREFS
             ]
         );
         assert!(get(COMMUNITY_REGISTER_BLOCKS).is_some());
         assert!(get(FEED_GET_SKELETON).is_some());
+    }
+
+    #[test]
+    fn notification_prefs_shape() {
+        let v: Value = serde_json::from_str(get(NOTIFICATION_PREFS).unwrap()).unwrap();
+        let main = &v["defs"]["main"];
+        assert_eq!(main["type"], "record");
+        assert_eq!(main["key"], "literal:self");
+        let rec = &main["record"];
+        assert_eq!(rec["required"], serde_json::json!(["createdAt"]));
+        let p = &rec["properties"];
+        assert_eq!(p["newPosts"]["type"], "string");
+        assert_eq!(
+            p["newPosts"]["knownValues"],
+            serde_json::json!([NEW_POSTS_OFF, NEW_POSTS_GROUPS, NEW_POSTS_ALL])
+        );
+        assert_eq!(p["newPosts"]["maxLength"], 64);
+        assert!(p["newPosts"]["enum"].is_null());
+        for k in ["createdAt", "updatedAt"] {
+            assert_eq!(p[k]["format"], "datetime", "{k}");
+        }
+        assert_eq!(p.as_object().unwrap().len(), 3);
     }
 
     #[test]

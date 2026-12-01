@@ -47,7 +47,7 @@ A hidden block locks the blocked account out of the owner's hidden content: its 
 
 `tools.umbrae.space` at key **`blocks`** (`blocks_space(owner)`), with the personalspace policy (`only_me_policy()`). The owner's client creates it before its first block. `check_policy` accepts `blocks` with that policy only. It holds native `app.bsky.graph.block` records and nothing else of Umbrae's:
 - **The record:** at a TID, by the owner, `{subject, createdAt}`, with `subject` a DID other than the owner's. The PDS validates the native schema on write.
-- **Why its own space:** every app that serves the owner's hidden content must read the list, and a credential reads a whole space. Only-me would hand those apps every bookmark, hidden follow, list and exemption; the profile space reaches only the apps of its audiences. The block space holds the list and nothing else.
+- **Why its own space:** every app that serves the owner's hidden content must read the list, and a credential reads a whole space. Only-me would hand those apps every bookmark, hidden follow, list, exemption and notification choice; the profile space reaches only the apps of its audiences. The block space holds the list and nothing else.
 
 ### Who gets it
 

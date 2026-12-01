@@ -66,7 +66,7 @@ These rules are for community spaces only. The `everyone` space is managed too, 
   - checks the published policy with `check_community_policy` before it syncs or serves any community space, so a lookalike never enters the timeline.
 - **Clients read only through the app.** No member's client can get a credential for another member's space. Its own space it reads as authority.
 - **Reading the community's posts, feeds and threads** is the app's own API. Umbrae defines the visibility rules, the placeholder and the lookup by URI, not the view shapes.
-- **Notifications** to members (replies, likes, reposts, quotes, mentions) come only from the app, which applies the same rules.
+- **Notifications** to members (replies, likes, reposts, quotes, mentions) come only from the app, which applies the same rules. New-post notifications (`newPosts: all`, see [New-post notifications](hidden-posts.md#new-post-notifications)) need the member's only-me, which only its own serving app reads, so they come only from a community app that is also that member's serving app.
 
 ## Removal
 
@@ -175,7 +175,7 @@ An account has **one** hidden profile, so an edit reaches every audience at once
   - an audience type a reader doesn't know grants nothing, and a client editing the record writes such entries back unchanged;
   - **a sound profile space:** its policy must pass `check_policy` (members published, not public) and its published member list must be empty. Otherwise the profile shows to nobody, the owner included, so the owner's client notices and repairs it. Members, seen or not, could read the list and get past it.
 
-A profile never lives in only-me: only-me holds the owner's bookmarks, hidden follows, lists and exemptions, a credential reads the whole space, and the owner delegates it only to its own serving app, never to a community app.
+A profile never lives in only-me: only-me holds the owner's bookmarks, hidden follows, lists, exemptions and notification choices, a credential reads the whole space, and the owner delegates it only to its own serving app, never to a community app.
 
 ### Community audiences
 

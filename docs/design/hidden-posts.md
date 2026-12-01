@@ -26,6 +26,7 @@ Other audiences have their own keys: a private account's `followers`, the `every
 | `tools.umbrae.repost` | TID | `{subject: strongRef, createdAt}` | the reposted post's space |
 | `tools.umbrae.group` | `self` | `{name, description?, createdAt}` | a group, by its authority |
 | `tools.umbrae.bookmark` | TID | `{subject: strongRef, createdAt}` | the owner's only-me space |
+| `tools.umbrae.notificationPrefs` | `self` | `{newPosts?, createdAt, updatedAt?}` | the owner's only-me space (see [New-post notifications](#new-post-notifications)) |
 
 Each person writes into **their own repo** in the space. A member's reply, like or repost lives in their repo inside the author's space.
 
@@ -40,6 +41,7 @@ Each person writes into **their own repo** in the space. A member's reply, like 
 | a quote of a hidden post | the quoted post's space (`quote_space`) |
 | a quote of a public record | whichever space the author picks |
 | a bookmark | the owner's only-me space |
+| notification choices | `self` in the owner's only-me space |
 
 So a reply, like, repost or quote of a hidden post never reaches anyone outside that post's audience.
 
@@ -68,6 +70,10 @@ The placement helpers take the actor. **In a community**, everyone writes only i
 - **Bookmarks:**
   - the authority's own, in only-me;
   - its subject is a hidden post.
+- **Notification choices:**
+  - the authority's own, at `self`, in only-me;
+  - `createdAt` a datetime; `updatedAt`, when present, a datetime; `newPosts`, when present, a string of at most 64 bytes, kept as written;
+  - no hidden-URI rule, so later fields that name groups or communities don't make an older reader drop the record.
 - **Everything else:** unknown fields are allowed, as Lexicon evolution allows. Collections that aren't Umbrae's are left to the caller.
 
 ## Who sees what
@@ -93,6 +99,39 @@ Where a block between the viewer and a hidden post's author or authority, in eit
 - **The shape:** `{uri, blocked: true, author: {did, viewer: {blockedBy?, blocking?}}}`. `uri` is the post's `at:space` URI, a plain string; `viewer` says which way the block runs, where the app knows.
 - **Only the reason:** where anything else hides the post too (deleted, its author no longer a writer, a policy failing, not held), the app shows the unavailable placeholder, so a block never reveals that a removed author is behind it.
 - **Only the two parties:** a third party gets the post, the placeholder or not found, as before. A hidden block gives it nothing new.
+
+## New-post notifications
+
+An account chooses whether to hear about new posts in its audiences with `tools.umbrae.notificationPrefs` at `self` in its only-me space, `{newPosts?, createdAt, updatedAt?}` (`Record::NotificationPrefs`). Only the owner and the owner's serving app read it: the app reads it on the owner's delegation, with the bookmarks and hidden follows. It names nobody, and authors never learn who turned notifications on.
+
+| `newPosts` | New top-level posts by others in |
+|---|---|
+| `groups` | the groups and followers spaces the account can read |
+| `all` | those, plus the account's communities |
+| `off`, missing, or any other value | nothing |
+
+A missing record means `off` too (`NewPosts::from_prefs`). `NewPosts::covers` says which spaces a level reaches: a group (a TID key) or `followers` for `groups`, and community spaces (`c-` keys) as well for `all`. Never only-me, the profile, the block space, `everyone`, a list space or a private space.
+
+**The serving app's rules** (`new_post_shown`), checked at read time on every page and count:
+- a `tools.umbrae.post` with no `reply`, not the account's own;
+- in a space the level covers;
+- `can_view_record` shows it to the account now: it may read the space, the author is a current writer and active, the post isn't taken down, and no block runs either way. The app folds in every block it holds: public blocks and list blocks, the account's hidden blocks, and block-action subscriptions in only-me;
+- the author isn't muted by a mute the app holds (the account's mute-action list subscriptions in only-me, after exemptions). The client applies the mutes the app can't read, as Bluesky's, and its own hidden blocks the app doesn't hold;
+- one notification per post and account: where the post already notifies the account for another reason, such as a mention or a quote, that reason alone shows.
+
+**No backfill.** The app keeps the versions of the record it has seen (`PrefsHistory`), and a post notifies under the level in effect at the post's time, `sort_at(createdAt, firstSeen)`. So a moved or backdated post written before the choice stays out, and a post written just after it but synced late still counts.
+- **When a version takes effect:** at its boundary, `updatedAt`, else `createdAt`, when that lies between the app's sighting of the version before it (or, for the first, when the app began reading only-me) and its own sighting. Otherwise at the app's sighting of it. A stale boundary never reaches back over an earlier version, and a clock running ahead never delays one.
+- **Changes keep history:** widening adds the new spaces from then on; narrowing or `off` stops new notifications and leaves the earlier ones; a rewrite at the same level changes nothing. A deleted record is `off` from the app's sighting of the deletion.
+- **Clients** set `createdAt` to now on the first write, and `updatedAt` to now on every later one.
+
+**Delivery** is the serving app's own notification surface for hidden content. Where it mirrors `app.bsky.notification`, the reason is Bluesky's `subscribed-post`. `tools.umbrae.private.listNotifications` is unchanged: private spaces aren't covered.
+
+**Known limits:**
+- **Communities:** only a community's app reads its spaces, and only-me goes only to the account's serving app. So `all` reaches the communities the serving app itself manages; another community's app never learns the choice.
+- **Groups the app can't read,** such as one whose `allowedApps` leaves it out, give nothing.
+- **A deletion** carries no time, so posts between it and the app's next sync still notify under the old level.
+- **A lost history** starts again from the record as it stands, from when the app lost it.
+- **Later:** optional per-group or per-community exceptions. They'll be additive fields that an older app ignores.
 
 ## Verifications and feed generators
 

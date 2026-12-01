@@ -20,6 +20,8 @@
 //! - a bookmark is the authority's own, in the only-me space (key `self`),
 //!   and its subject is a hidden post (in any Umbrae space). Show it only
 //!   while its owner may still see that post;
+//! - notification preferences are the authority's own, at `self` in the
+//!   only-me space ([`crate::NotificationPrefs`]);
 //! - an in-space label (`com.atproto.label.record`) is checked by
 //!   [`crate::validate_space_label`].
 
@@ -31,6 +33,7 @@ use crate::list::{
     exemption, list, list_opt_out, listitem, starterpack, Exemption, List, ListItem, ListOptOut,
     Starterpack,
 };
+use crate::prefs::{notification_prefs, NotificationPrefs};
 use crate::social::{
     block, follow, postgate, profile, status, threadgate, verification, Block, Follow, Postgate,
     Profile, Status, Threadgate, Verification,
@@ -39,8 +42,8 @@ use crate::space_label::{validate_space_label, SpaceLabel};
 use crate::{
     is_community_skey, BLOCKS_SKEY, BOOKMARK, BSKY_BLOCK, BSKY_STATUS, BSKY_VERIFICATION,
     EVERYONE_SKEY, EXEMPTION, FEED, FEED_GENERATOR, FOLLOW, FOLLOWERS_SKEY, GROUP, GROUP_RKEY,
-    LIKE, LIST, LISTITEM, LIST_OPT_OUT, LIST_SUBSCRIPTION, POST, POSTGATE, PROFILE, REPOST,
-    SELF_RKEY, SPACE_LABEL, SPACE_TYPE, STARTERPACK, THREADGATE,
+    LIKE, LIST, LISTITEM, LIST_OPT_OUT, LIST_SUBSCRIPTION, NOTIFICATION_PREFS, POST, POSTGATE,
+    PROFILE, REPOST, SELF_RKEY, SPACE_LABEL, SPACE_TYPE, STARTERPACK, THREADGATE,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -235,6 +238,8 @@ pub enum Record {
     Starterpack(Box<Starterpack>),
     /// A request to be left out of a hidden reference list.
     ListOptOut(ListOptOut),
+    /// The owner's notification choices, at `self` in its only-me space.
+    NotificationPrefs(NotificationPrefs),
 }
 
 const GALLERY: &str = "app.bsky.embed.gallery";
@@ -284,6 +289,7 @@ pub fn validate_record(uri: &SpaceRecordUri, value: &Map) -> Result<Option<Recor
         FEED_GENERATOR,
         STARTERPACK,
         LIST_OPT_OUT,
+        NOTIFICATION_PREFS,
     ]
     .contains(&collection)
     {
@@ -318,6 +324,7 @@ pub fn validate_record(uri: &SpaceRecordUri, value: &Map) -> Result<Option<Recor
         FEED_GENERATOR => Record::FeedGenerator(Box::new(feed_generator(value, uri)?)),
         STARTERPACK => Record::Starterpack(Box::new(starterpack(value, uri)?)),
         LIST_OPT_OUT => Record::ListOptOut(list_opt_out(value, uri)?),
+        NOTIFICATION_PREFS => Record::NotificationPrefs(notification_prefs(value, uri)?),
         FOLLOW => {
             tid_key(uri)?;
             Record::Follow(follow(value, uri)?)
