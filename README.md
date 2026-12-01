@@ -1,6 +1,11 @@
 # umbrae
 
-Hidden posts for the Horizon ecosystem, built on [atproto spaces](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data).
+[![crates.io](https://img.shields.io/crates/v/umbrae.svg)](https://crates.io/crates/umbrae)
+[![docs.rs](https://img.shields.io/docsrs/umbrae)](https://docs.rs/umbrae)
+[![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue.svg)](https://www.rust-lang.org)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://mozilla.org/MPL/2.0/)
+
+Hidden posts for the Horizon ecosystem, built on [atproto spaces](https://atproto.com/specs/space).
 
 [Horizon](https://github.com/skydeval/horizon-ts) has three kinds of post:
 

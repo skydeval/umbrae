@@ -6,17 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.10.15] - 2026-12-01
+## [0.10.16] - 2026-12-01
+
+### Changed
+- The README carries crates.io, docs.rs, MSRV and license badges, and links each crate to its crates.io and docs.rs pages. This is the first version published to crates.io.
+- "atproto spaces" links to the spaces spec on atproto.com.
+
+## 0.10.15 - 2026-12-01
 
 ### Changed
 - Documentation and test cleanup; no behaviour change. Lexicons are republished with this release.
 
-## [0.10.14] - 2026-12-01
+## 0.10.14 - 2026-12-01
 
 ### Changed
 - The four library crates (`umbrae-core`, `umbrae-lexicons`, `umbrae`, `umbrae-sync`) can be published to crates.io. They gain repository, readme, keyword and category metadata, the crates depend on each other by version, and `umbrae-lexicons` leaves its parity snapshot and tests out of the package. The interop harness stays unpublished. There's no code change.
 
-## [0.10.13] - 2026-11-30
+## 0.10.13 - 2026-11-30
 
 New-post notifications. An account chooses, in its only-me space, whether its serving app tells it about new posts in its groups and followers spaces, and in its communities too.
 
@@ -33,12 +39,12 @@ New-post notifications. An account chooses, in its only-me space, whether its se
 ### Changed
 - Docs: hidden-posts.md has new-post notifications: the levels, which spaces each reaches, the serving app's rules, the boundary and its history, and the known limits (`all` reaches only the communities the serving app manages). The only-me scope row in clients-and-apps.md names the collection; the all-of-Umbrae rows already cover it. communities.md, accounts.md and private-accounts.md say where it's read and that private notifications are unchanged. Lexicons are republished with this release.
 
-## [0.10.12] - 2026-11-30
+## 0.10.12 - 2026-11-30
 
 ### Changed
 - `tools.umbrae.private.listNotifications` and `getUnreadCount`: an app that holds the caller's mute subscriptions may leave muted accounts out, in both alike, so the unread count matches what the client shows. Description text only.
 
-## [0.10.11] - 2026-11-30
+## 0.10.11 - 2026-11-30
 
 Notifications for private accounts. In-boundary replies, likes, reposts, quotes and mentions never reach a public AppView, so the serving app reports them itself, with follow requests and approvals, mirroring `app.bsky.notification`.
 
@@ -68,7 +74,7 @@ Notifications for private accounts. In-boundary replies, likes, reposts, quotes 
 ### Changed
 - Docs: private-accounts.md has notifications: who gets each reason, the live check, read and `seenAt`, order and cursor, which apps a client polls, and the client's part. Lexicons are republished with this release.
 
-## [0.10.10] - 2026-11-30
+## 0.10.10 - 2026-11-30
 
 Private posts in a Following feed. With one call per serving app, a client can show the private accounts the caller follows, instead of reading each account's declaration and calling `listRecords` once per account.
 
@@ -93,13 +99,13 @@ Private posts in a Following feed. With one call per serving app, a client can s
 ### Changed
 - Docs: private-accounts.md has the timeline: who feeds it, which records, blocks and mutes (the client applies mutes and the viewer's own hidden blocks), order and cursor. Lexicons are republished with this release.
 
-## [0.10.9] - 2026-11-29
+## 0.10.9 - 2026-11-29
 
 ### Fixed
 - `SpaceState::from_authority_records` gave only-me and block spaces no policy, so `can_view_space` refused even their owner. A personalspace policy has no `publishPolicy`, so hosts never publish it as a `com.atproto.space.policy` record. The reference PDS sets it at `createSpace` and serves it only from `getSpace`. A `tools.umbrae.space` keyed `self` or `blocks` with no policy record now reads as the personal policy, which is the strictest one, and any member records are dropped.
 - Interop now checks that only-me has no published policy record and still reads as personal.
 
-## [0.10.8] - 2026-11-29
+## 0.10.8 - 2026-11-29
 
 Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as with a public block, and only it learns so: the block stays out of the public repo, and third parties see nothing new. In 0.10.4, a hidden block showed no notice.
 
@@ -117,7 +123,7 @@ Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as 
 - `getAccess`, `unfollow`, `requestFollow`, `getRecords`, `listRecords` and `listInteractions` descriptions describe the notices. Lexicons are republished with this release.
 - Docs: accounts.md has notices and `getRelationships` in place of "no block notice"; hidden-posts.md has block notices; communities.md the notice beside the placeholder and at a community app; private-accounts.md `blocked`, `BlockedByActor` and the read surface's notices.
 
-## [0.10.7] - 2026-11-29
+## 0.10.7 - 2026-11-29
 
 A follower of a private account can unfollow. The approval stays the owner's record; the serving app records the unfollow, and until the follower requests again none of the owner's approvals of it count.
 
@@ -132,7 +138,7 @@ A follower of a private account can unfollow. The approval stays the owner's rec
 - `requestFollow` takes a request from any caller that isn't following, even one the owner's other rules admit. Its description names approval records, not the followers space.
 - Docs: private-accounts.md has unfollowing, departures and `following`. Lexicons are republished with this release.
 
-## [0.10.6] - 2026-11-28
+## 0.10.6 - 2026-11-28
 
 0.10.2 to 0.10.5 were not released separately.
 
@@ -151,7 +157,7 @@ Starter packs, reference lists and opt-outs, and `via` on hidden follows. With t
 - `parity.json`: `app.bsky.graph.starterpack` and `app.bsky.graph.referencelistoptout` are covered, and the list's `#referencelist` and the follow's `via` no longer listed as gaps. 21 covered, 4 not applicable.
 - Docs: lists.md has the reference purpose, starter packs and opt-outs; accounts.md `via` on hidden follows; communities.md starter packs in community spaces; clients-and-apps.md the scopes.
 
-## [0.10.5] - 2026-11-28
+## 0.10.5 - 2026-11-28
 
 Hidden verifications and hidden feed generators, written by an audience space's authority for its audience.
 
@@ -167,7 +173,7 @@ Hidden verifications and hidden feed generators, written by an audience space's 
 - `parity.json`: `app.bsky.graph.verification` and `app.bsky.feed.generator` are covered.
 - Docs: hidden-posts.md has verifications and generators; communities.md says `tools.umbrae.feed` is author-driven while a generator's ranking is its service's; clients-and-apps.md has the scopes and the `feed.umbrae.tools` authority.
 
-## [0.10.4] - 2026-11-28
+## 0.10.4 - 2026-11-28
 
 Hidden blocks and the hidden status. A hidden block locks the blocked account out of the owner's hidden posts and groups, its private account, and its profile and status, without broadcasting the block.
 
@@ -185,7 +191,7 @@ Hidden blocks and the hidden status. A hidden block locks the blocked account ou
 - `parity.json`: `app.bsky.graph.block` and `app.bsky.actor.status` are covered.
 - Docs: accounts.md has the hidden status and hidden blocks; communities.md has the status in the profile space, `registerBlocks`, and the corrected reason a profile never lives in only-me (only-me is delegated only to the owner's own serving app); lists.md the same correction; private-accounts.md how hidden blocks deny and follow requests from hidden-blocked accounts; clients-and-apps.md the block-space and status scopes.
 
-## [0.10.3] - 2026-11-28
+## 0.10.3 - 2026-11-28
 
 The remaining upstream fields on existing records: self-labels and tags on hidden posts, facets and self-labels on lists, a pinned post and self-labels on the hidden profile, and subscriptions to public mod lists.
 
@@ -202,7 +208,7 @@ The remaining upstream fields on existing records: self-labels and tags on hidde
 - `parity.json`: the profile, post, list and listblock entries no longer list these fields as gaps.
 - Docs: hidden-posts.md has self-labels and tags; accounts.md the pinned post, labels and why links stay inline; lists.md public mod-list subscriptions, and that list blocks apply only in the subscriber's client.
 
-## [0.10.2] - 2026-11-28
+## 0.10.2 - 2026-11-28
 
 Lexicon parity: every upstream atproto record type now has an entry saying how Umbrae covers it, and CI fails when upstream changes one or adds one.
 
@@ -216,7 +222,7 @@ Lexicon parity: every upstream atproto record type now has an entry saying how U
 - `tools.umbrae.private` declares `com.atproto.label.record` among its collections, as private spaces already honor in-space labels. Declared collections only fill in a bare `space:tools.umbrae.private` scope, and Umbrae's scopes name theirs, so no grant changes. Lexicons are republished with this release.
 - Docs: clients-and-apps.md has a Lexicon parity section (the map, the snapshot, the check, the refresh, and when an equivalent is native); private-accounts.md lists the label collection.
 
-## [0.10.1] - 2026-11-28
+## 0.10.1 - 2026-11-28
 
 Hidden posts and interactions accept two upstream additions that were being dropped: gallery embeds, and `via` on likes and reposts.
 
@@ -230,7 +236,7 @@ Hidden posts and interactions accept two upstream additions that were being drop
 - Docs: hidden-posts.md and private-accounts.md give the gallery and `via` rules.
 - Interop coverage on both PDSes: a gallery post and a quote with gallery media in a group, with a like and a repost through a member's repost, all validated by a member's sync, and a like whose `via` names another group's repost refused by it; a native gallery post in a private space, written with the PDS's schema validation on, validated as a private post.
 
-## [0.10.0] - 2026-11-28
+## 0.10.0 - 2026-11-28
 
 Lists are moderation lists or curation lists, as on public lists: whoever applies a mod list chooses mute or block, in their own subscription. Lists can have a picture that only their readers see, and sharing a list with a community works through the community's app. Image fields accept webp.
 
@@ -247,7 +253,7 @@ Lists are moderation lists or curation lists, as on public lists: whoever applie
 - `umbrae::list::list_action`: how a viewer applies a list. A curate list applies nothing; a mod list, the strongest `action` among the viewer's subscriptions to it, and nothing without one; a legacy list, its default for subscriptions without an `action`, and for its owner and its list-space members with no subscription. Subscriptions match by URI, ignoring the CID.
 - Interop coverage on both PDSes: a mod list with a picture in only-me, applied by the owner's own subscription; a shared list's picture read by a subscriber's credential, who mutes with it through a subscription to its `self`, and a non-subscriber refused; space `getBlob` scoped to its space; public `getBlob` refusing every picture; a writer's community list, entry and picture synced by the app with its own attestation, with no `checkAccess` on the writes, and a member's subscription applying it; a reader's list never served; after the owner's removal, the subscription granting nothing.
 
-## [0.9.1] - 2026-11-28
+## 0.9.1 - 2026-11-28
 
 Private accounts keep their approved followers in the private space, so the serving app sees approvals and removals while the owner is offline, and approved followers no longer see each other.
 
@@ -262,7 +268,7 @@ Private accounts keep their approved followers in the private space, so the serv
 - `tools.umbrae.private` declares `tools.umbrae.private.approval` among its collections, and the owner's scope adds `collection=tools.umbrae.private.approval`. Lexicons are republished with this release, before clients ask for the new scope. `PRIVATE_COLLECTIONS` is unchanged.
 - Docs: approving with an approval record; the migration for accounts made private under 0.8.1, the serving app upgrading first; the read surface serves only the native collections, never the rules or approvals; approvals stay in the space on going public.
 
-## [0.9.0] - 2026-11-27
+## 0.9.0 - 2026-11-27
 
 Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors `!takedown`, and runs its interop suite against a second PDS.
 
@@ -286,7 +292,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - The interop harness runs against atproto-crates' `atproto-pds` with `PDS_IMPL=crates`, built from a pinned commit by `scripts/build-atproto-pds.sh`, behind a TLS front. One table in `umbrae-interop` lists where the two PDSes answer differently: error names for an unauthenticated space read, a label record failing the lexicon or its key, another account's repo and `listWriters` with a session; a repo outside the writer set, which only the reference serves directly; and a legacy blob ref written with `validate: false`, which only atproto-pds accepts.
 - Interop coverage, on both PDSes, against a stand-in managing app: rule 4a (the labeler's label write is asked about and answered write, it syncs and counts; its own credential request is refused); another writer's label write stays outside the writer set; the named labeler's `!takedown` hides a post with a placeholder; after `removeWriter` the app's kept labels still apply and the labeler's next write brings its repo back whole; deleting label records removes them; in an everyone space, a configured labeler's label counts where trusted and an untrusted replier's doesn't, and an admitted reply is tracked; a group owner's `!takedown` hides a member's reply and deleting it brings it back. On atproto-pds only: a host record takedown answers `RecordsTakendown`, the syncer drops only that record, and op replay from an older cursor still carries it (a known limit).
 
-## [0.8.1] - 2026-11-27
+## 0.8.1 - 2026-11-27
 
 ### Added
 - Private accounts: one switch makes a whole account permissioned, old posts included, with the boundary enforced by spaces. See [Private accounts](docs/design/private-accounts.md).
@@ -303,7 +309,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - The serving app's moderators may see private accounts through its moderation paths.
 - Interop coverage on the reference PDS against a stand-in serving app: a post with an image moves in one batch at the same rkey with the same CID; public `getRecord` and `sync.getBlob` refuse it once the last public use moves, and `listBlobs` leaves the blob out; the owner and the app read the post and blob; resuming looks up first and sends only creates and updates; a legacy blob ref is rewritten before the write; allowed and outside accounts' own delegations are refused; an allowed account's reply is tracked and an outsider's isn't, and after a loss of access the app filters it; going public restores the records and blob and keeps the space; with the app down the PDS fails closed; every `checkAccess` carries the owner as `iss`.
 
-## [0.8.0] - 2026-11-27
+## 0.8.0 - 2026-11-27
 
 ### Changed
 - **Breaking:** a community is a membership kept by a managing app, not an account. It's named by `CommunityRef {app, key}` (`tools.umbrae.community.defs#communityRef`): the app's `did#serviceId` and a key unique within it. There's no community account, repo or declaration. There is no migration from 0.7 communities.
@@ -330,7 +336,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - **Breaking:** `COMMUNITY_SKEY`, `tools.umbrae.community.declaration`, `CommunityDeclaration`, `validate_community_declaration` and `COMMUNITY_DECLARATION`.
 - **Breaking:** the legacy profile copy by a member in a community space. Legacy copies are the owner's own, in its followers, group or everyone space, and `profile_for_viewer` no longer ranks community copies.
 
-## [0.7.4] - 2026-11-27
+## 0.7.4 - 2026-11-27
 
 ### Fixed
 - `can_view_profile` showed a profile whose profile space failed `check_policy`: one with an unpublished member list (a member the reader can't see reads it directly), public read, or a managed policy. Now such a space shows the profile to nobody, the owner included.
@@ -347,7 +353,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - Readers ignore legacy copies once the owner has, or has deleted, a profile space, not just while a record exists, so deleting the record doesn't bring the copies back.
 - Clients editing a profile keep audience entries they don't recognise.
 
-## [0.7.3] - 2026-11-27
+## 0.7.3 - 2026-11-27
 
 ### Added
 - One hidden profile for every audience, so an edit reaches every audience at once:
@@ -360,13 +366,13 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Deprecated
 - Per-audience profile copies (0.7.0 to 0.7.2) are legacy. Read them with `profile_for_viewer` only while the owner has no profile-space record. On the next save a client writes the one record and deletes the copies.
 
-## [0.7.2] - 2026-11-26
+## 0.7.2 - 2026-11-26
 
 ### Added
 - `tools.umbrae.community.declaration`: a community's public record, at `self` in the community account's public repo, naming its `managingApp`. A client that has only the community's DID reads it with `com.atproto.repo.getRecord` to learn where to call `tools.umbrae.community.*`, since the space policy isn't readable before joining. A community without one is unlisted, and invites carry the managing app instead.
 - `validate_community_declaration`, `CommunityDeclaration` and `COMMUNITY_DECLARATION`.
 
-## [0.7.1] - 2026-11-26
+## 0.7.1 - 2026-11-26
 
 ### Added
 - Community membership methods, `tools.umbrae.community.*`: `getCommunity`, `join`, `leave`, `listMembers`, `decide`, `invite` and `remove`.
@@ -374,7 +380,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - They're manager-neutral, so a serving app and a PDS that manages its own communities answer the same calls.
 - `COMMUNITY_GET`, `COMMUNITY_JOIN`, `COMMUNITY_LEAVE`, `COMMUNITY_LIST_MEMBERS`, `COMMUNITY_DECIDE`, `COMMUNITY_INVITE` and `COMMUNITY_REMOVE`.
 
-## [0.7.0] - 2026-11-26
+## 0.7.0 - 2026-11-26
 
 ### Added
 - Communities:
@@ -395,7 +401,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - **Breaking:** lists and list items may live in any audience space, not only in only-me. Exemptions stay in only-me.
 - **Breaking:** `Post` is `#[non_exhaustive]` and gains `feeds`. `Record` gains `Feed` and `ListSubscription`.
 
-## [0.6.0] - 2026-11-26
+## 0.6.0 - 2026-11-26
 
 ### Added
 - `tools.umbrae.profile` matches the public profile:
@@ -407,7 +413,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Changed
 - **Breaking:** `Profile` gains fields and is `#[non_exhaustive]`, so fields can be added in a patch.
 
-## [0.5.0] - 2026-11-25
+## 0.5.0 - 2026-11-25
 
 ### Changed
 - **Breaking:** space URIs use the `at:space/` form from the spaces spec (proposal 0016, merged 2026-11-25):
@@ -422,13 +428,13 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - `SPACE_URI_PREFIX`, `SpaceRef::parse_legacy`, `SpaceRecordUri::parse_legacy`, `is_legacy_space_uri` and `upgrade_legacy`, for reading and rewriting legacy-form URIs.
 - `upgrade_space_uris`, which rewrites the legacy-form space URIs stored in a record value, so the author can put the record back. The PDS doesn't rewrite record values itself.
 
-## [0.4.3] - 2026-11-23
+## 0.4.3 - 2026-11-23
 
 ### Added
 - Labels on hidden reposts: `LabelSubject::HiddenRepost`, accepted by `label_subject` and `validate_labeler_record`. `can_view_repost_label` shows them only to people who may see the repost and the post it reposts; `can_view_label`, which can't see that post, never shows them.
 - `hidden_record_of`, which returns the hidden post or repost a label is on.
 
-## [0.4.2] - 2026-11-20
+## 0.4.2 - 2026-11-20
 
 ### Added
 - Private accounts: a `tools.umbrae.space` space with the key `followers` holds a private account's approved followers. It uses the group policy (`followers_space`, accepted by `check_policy`).
@@ -442,7 +448,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Changed
 - README brought up to date.
 
-## [0.4.1] - 2026-11-19
+## 0.4.1 - 2026-11-19
 
 ### Added
 - Hidden lists:
@@ -457,7 +463,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Changed
 - `tools.umbrae.space` now declares the list, listitem and exemption collections. Records in them are validated instead of ignored.
 
-## [0.4.0] - 2026-11-17
+## 0.4.0 - 2026-11-17
 
 ### Added
 - `tools.umbrae.repost`: a repost of a hidden post, written into that post's own space.
@@ -476,7 +482,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - `recordWithMedia` media other than images, video or external;
   - likes and reposts that name a hidden record anywhere but `subject.uri`.
 
-## [0.3.0] - 2026-11-14
+## 0.3.0 - 2026-11-14
 
 ### Added
 - `tools.umbrae.bookmark`: a bookmark of a hidden post, kept in its owner's only-me space and shown only while the owner may still see the post.
@@ -485,7 +491,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Changed
 - **Breaking:** `Record` gains `Bookmark`.
 
-## [0.2.0] - 2026-11-14
+## 0.2.0 - 2026-11-14
 
 ### Added
 - **Private labelers:** the `tools.umbrae.labeler` space type, and the records:
@@ -507,7 +513,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - Op-log replay is bound to the records held.
 - Hosts sending hostile responses are handled.
 
-## [0.1.0] - 2026-11-14
+## 0.1.0 - 2026-11-14
 
 ### Added
 - Rebuilt on atproto spaces: hidden posts live in space repos on each author's own PDS.
@@ -529,38 +535,5 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.15...HEAD
-[0.10.15]: https://github.com/skydeval/umbrae/compare/v0.10.14...v0.10.15
-[0.10.14]: https://github.com/skydeval/umbrae/compare/v0.10.13...v0.10.14
-[0.10.13]: https://github.com/skydeval/umbrae/compare/v0.10.12...v0.10.13
-[0.10.12]: https://github.com/skydeval/umbrae/compare/v0.10.11...v0.10.12
-[0.10.11]: https://github.com/skydeval/umbrae/compare/v0.10.10...v0.10.11
-[0.10.10]: https://github.com/skydeval/umbrae/compare/v0.10.9...v0.10.10
-[0.10.9]: https://github.com/skydeval/umbrae/compare/v0.10.8...v0.10.9
-[0.10.8]: https://github.com/skydeval/umbrae/compare/v0.10.7...v0.10.8
-[0.10.7]: https://github.com/skydeval/umbrae/compare/v0.10.6...v0.10.7
-[0.10.6]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
-[0.10.5]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
-[0.10.4]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
-[0.10.3]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
-[0.10.2]: https://github.com/skydeval/umbrae/compare/v0.10.1...v0.10.6
-[0.10.1]: https://github.com/skydeval/umbrae/compare/v0.10.0...v0.10.1
-[0.10.0]: https://github.com/skydeval/umbrae/compare/v0.9.1...v0.10.0
-[0.9.1]: https://github.com/skydeval/umbrae/compare/v0.9.0...v0.9.1
-[0.9.0]: https://github.com/skydeval/umbrae/compare/v0.8.1...v0.9.0
-[0.8.1]: https://github.com/skydeval/umbrae/compare/v0.8.0...v0.8.1
-[0.8.0]: https://github.com/skydeval/umbrae/compare/v0.7.4...v0.8.0
-[0.7.4]: https://github.com/skydeval/umbrae/compare/v0.7.3...v0.7.4
-[0.7.3]: https://github.com/skydeval/umbrae/compare/v0.7.2...v0.7.3
-[0.7.2]: https://github.com/skydeval/umbrae/compare/v0.7.1...v0.7.2
-[0.7.1]: https://github.com/skydeval/umbrae/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/skydeval/umbrae/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/skydeval/umbrae/compare/v0.5.0...v0.6.0
-[0.5.0]: https://github.com/skydeval/umbrae/compare/v0.4.3...v0.5.0
-[0.4.3]: https://github.com/skydeval/umbrae/compare/v0.4.2...v0.4.3
-[0.4.2]: https://github.com/skydeval/umbrae/compare/v0.4.1...v0.4.2
-[0.4.1]: https://github.com/skydeval/umbrae/compare/v0.4.0...v0.4.1
-[0.4.0]: https://github.com/skydeval/umbrae/compare/v0.3.0...v0.4.0
-[0.3.0]: https://github.com/skydeval/umbrae/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/skydeval/umbrae/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/skydeval/umbrae/releases/tag/v0.1.0
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.16...HEAD
+[0.10.16]: https://github.com/skydeval/umbrae/releases/tag/v0.10.16

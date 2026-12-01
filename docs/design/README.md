@@ -1,6 +1,6 @@
 # Umbrae design
 
-How Umbrae uses [atproto spaces](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data), and the rules every client, PDS and serving app follows. The code in `umbrae/` is the reference for these rules, and these docs explain them.
+How Umbrae uses [atproto spaces](https://atproto.com/specs/space) (the spec; [guide](https://atproto.com/guides/spaces)), and the rules every client, PDS and serving app follows. The code in `umbrae/` is the reference for these rules, and these docs explain them.
 
 | Doc | What |
 |---|---|
