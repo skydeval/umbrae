@@ -5,9 +5,9 @@
 [![MSRV 1.88](https://img.shields.io/badge/MSRV-1.88-blue.svg)](https://www.rust-lang.org)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://mozilla.org/MPL/2.0/)
 
-Hidden posts for the Horizon ecosystem, built on [atproto spaces](https://atproto.com/specs/space).
+Hidden posts for the [Zenith](https://atzenith.social) client, built on [atproto spaces](https://atproto.com/specs/space).
 
-[Horizon](https://github.com/skydeval/horizon-ts) has three kinds of post:
+Zenith has three kinds of post:
 
 | Kind | Where it lives |
 |---|---|

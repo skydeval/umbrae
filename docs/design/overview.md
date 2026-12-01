@@ -11,7 +11,7 @@
 | The author's PDS | stores the space repos and the member list; issues credentials; enforces reads |
 | Each member's PDS | stores that member's own records in the space (their replies, likes, reposts) |
 | A serving app | an app the space admits: it syncs spaces, builds views, and applies Umbrae's view rules |
-| A client, such as [Horizon](https://github.com/skydeval/horizon-ts) | composes posts, manages groups and members, shows views |
+| A client, such as [Zenith](https://atzenith.social) | composes posts, manages groups and members, shows views |
 | The `umbrae` crates | the rules all of these share |
 
 Umbrae has **no server of its own**. Everything lives in standard space repos under standard wire names. So hidden posts work on any PDS that implements spaces: the reference PDS, or [Aurora-Locus](https://github.com/dollspace-gay/Aurora-Locus). They also move with the account between PDSes.
