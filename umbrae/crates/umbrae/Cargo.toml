@@ -1,15 +1,19 @@
 [package]
 name = "umbrae"
-description = "Rules for Umbrae on atproto spaces: hidden posts (where they go, who sees them) and private labelers"
+description = "Rules for Umbrae on atproto spaces: who sees what in groups, communities, private accounts, profiles and labelers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
-umbrae-core = { path = "../umbrae-core" }
-umbrae-lexicons = { path = "../umbrae-lexicons" }
+umbrae-core.workspace = true
+umbrae-lexicons.workspace = true
 
 [dev-dependencies]
 k256 = { version = "0.13", features = ["ecdsa"] }

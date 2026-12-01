@@ -1,15 +1,22 @@
 [package]
 name = "umbrae-lexicons"
-description = "Lexicons for Umbrae (tools.umbrae.*): hidden posts and private labelers, with validation"
+description = "Umbrae's lexicons (tools.umbrae.*) for atproto spaces, with validation"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish.workspace = true
 rust-version.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+# The parity snapshot holds other projects' lexicons and only feeds the
+# repo's own parity test, so it isn't published.
+exclude = ["upstream/", "tests/", "examples/", "parity.json"]
 
 [dependencies]
 sha2 = "0.10"
-umbrae-core = { path = "../umbrae-core" }
+umbrae-core.workspace = true
 unicode-segmentation = "1.12"
 
 [dev-dependencies]

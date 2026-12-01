@@ -9,8 +9,18 @@ members = [
 ]
 
 [workspace.package]
-version = "0.10.13"
+version = "0.10.14"
 edition = "2021"
 license = "MPL-2.0"
-publish = false
 rust-version = "1.88"
+repository = "https://github.com/skydeval/umbrae"
+homepage = "https://github.com/skydeval/umbrae"
+readme = "README.md"
+keywords = ["atproto", "bluesky", "spaces", "privacy"]
+categories = ["network-programming", "cryptography"]
+
+[workspace.dependencies]
+umbrae = { path = "crates/umbrae", version = "0.10.14" }
+umbrae-core = { path = "crates/umbrae-core", version = "0.10.14" }
+umbrae-lexicons = { path = "crates/umbrae-lexicons", version = "0.10.14" }
+umbrae-sync = { path = "crates/umbrae-sync", version = "0.10.14" }

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.14] - 2026-12-01
+
+### Changed
+- The four library crates (`umbrae-core`, `umbrae-lexicons`, `umbrae`, `umbrae-sync`) can be published to crates.io. They gain repository, readme, keyword and category metadata, the crates depend on each other by version, and `umbrae-lexicons` leaves its parity snapshot and tests out of the package. The interop harness stays unpublished. There's no code change.
+
 ## [0.10.13] - 2026-11-30
 
 New-post notifications. An account chooses, in its only-me space, whether its serving app tells it about new posts in its groups and followers spaces, and in its communities too.
@@ -519,7 +524,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.13...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.14...HEAD
+[0.10.14]: https://github.com/skydeval/umbrae/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/skydeval/umbrae/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/skydeval/umbrae/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/skydeval/umbrae/compare/v0.10.10...v0.10.11

@@ -1,0 +1,18 @@
+# umbrae
+
+Rust crates for [Umbrae](https://github.com/skydeval/umbrae): hidden posts, private accounts, communities and private labelers on [atproto spaces](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data).
+
+Umbrae isn't a server. It's lexicons, rules and protocol code that clients, PDSes and serving apps share. These crates are the reference for those rules. They're tested against two spaces PDS implementations: Bluesky's reference PDS and atproto-crates' atproto-pds.
+
+| Crate | What |
+|---|---|
+| `umbrae-core` | atproto spaces primitives, with no I/O: space URIs, DRISL and CIDs, commits and LtHash, STAR archives, KEM secrets, HTTP message signatures and MACs, credentials and delegation tokens, `space:` OAuth scopes, the baseline policies |
+| `umbrae-lexicons` | the `tools.umbrae.*` lexicons, and validation for every record type |
+| `umbrae` | the rules: which space a record goes into, who may see what, and the policy each space must have |
+| `umbrae-sync` | syncing spaces as an admitted app, over a transport the caller supplies |
+
+The design, and the rules every client, PDS and serving app follows, are in [`docs/design/`](https://github.com/skydeval/umbrae/tree/main/docs/design). Releases are listed in the [changelog](https://github.com/skydeval/umbrae/blob/main/CHANGELOG.md).
+
+Before 1.0, a minor version bump means a breaking change and a patch means a compatible one, as Cargo treats them.
+
+Licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/).
