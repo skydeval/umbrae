@@ -1,7 +1,7 @@
 //! Communities, feeds, placeholders, scoped profiles and list subscriptions.
 //!
-//! - **A community** is a membership kept by a managing app (prism, or a PDS
-//!   such as Aurora-Locus that manages its own communities), named by a
+//! - **A community** is a membership kept by a managing app (a serving app,
+//!   or a PDS that manages its own communities), named by a
 //!   [`CommunityRef`]. Each writer keeps their records in their own
 //!   community space ([`crate::space::community_space`]); the app is the
 //!   only reader, and it assembles the community from those spaces. A
@@ -11,10 +11,10 @@
 //!   the same community, by accounts on its current author list.
 //! - **A placeholder** stands in for a referenced post the viewer can't
 //!   see ([`referenced_post`]), so a thread keeps its shape.
-//! - **Legacy profile copies** (0.7.0 to 0.7.2 wrote one per audience): a
-//!   viewer sees the copy for the narrowest audience they're in. Read them
-//!   only until the owner has, or has deleted, a profile space; see
-//!   [`crate::profile`], which replaces them.
+//! - **Legacy profile copies** (one per audience): a viewer sees the copy
+//!   for the narrowest audience they're in. Read them only while the owner
+//!   has no profile space and has never deleted one; see
+//!   [`crate::profile`].
 //! - **A list subscription** shows only to its owner, and only while they
 //!   may still see the list.
 
@@ -324,7 +324,7 @@ mod tests {
                 "feeds",
                 Value::Array(feeds.iter().map(|f| sref(f)).collect()),
             ),
-            ("createdAt", t("2026-11-26T10:00:00Z")),
+            ("createdAt", t("2025-01-26T10:00:00Z")),
         ]);
         match validate_record(&uri, &v) {
             Ok(Some(Record::Post(p))) => (uri, *p),
@@ -344,7 +344,7 @@ mod tests {
                 "authors",
                 Value::Array(authors.iter().map(|a| t(a)).collect()),
             ),
-            ("createdAt", t("2026-11-26T10:00:00Z")),
+            ("createdAt", t("2025-01-26T10:00:00Z")),
         ]);
         match validate_record(&uri, &v) {
             Ok(Some(Record::Feed(f))) => (uri, *f),
@@ -405,7 +405,7 @@ mod tests {
             ("$type", t(umbrae_lexicons::FEED_GENERATOR)),
             ("service", t(service)),
             ("displayName", t("Picks")),
-            ("createdAt", t("2026-11-28T10:00:00Z")),
+            ("createdAt", t("2025-01-28T10:00:00Z")),
         ]);
         match validate_record(&uri, &v) {
             Ok(Some(Record::FeedGenerator(g))) => *g,
@@ -518,7 +518,7 @@ mod tests {
         let v = map(&[
             ("$type", t(PROFILE)),
             ("displayName", t(space.skey())),
-            ("createdAt", t("2026-11-26T10:00:00Z")),
+            ("createdAt", t("2025-01-26T10:00:00Z")),
             ("updatedAt", t(updated)),
         ]);
         match validate_record(&uri, &v) {
@@ -552,12 +552,12 @@ mod tests {
             managed_policy(APP),
             &[BOB, CAROL],
         );
-        let (gu, gp) = profile_at(&group.space, ALICE, "2026-11-26T10:00:00Z");
-        let (fu, fp) = profile_at(&followers.space, ALICE, "2026-11-26T11:00:00Z");
-        let (eu, ep) = profile_at(&everyone.space, ALICE, "2026-11-26T12:00:00Z");
+        let (gu, gp) = profile_at(&group.space, ALICE, "2025-01-26T10:00:00Z");
+        let (fu, fp) = profile_at(&followers.space, ALICE, "2025-01-26T11:00:00Z");
+        let (eu, ep) = profile_at(&everyone.space, ALICE, "2025-01-26T12:00:00Z");
         // A copy in a community space has no rank: never shown.
         let comm = space_of(ALICE);
-        let (cu, cp) = profile_at(&comm.space, ALICE, "2026-11-26T13:00:00Z");
+        let (cu, cp) = profile_at(&comm.space, ALICE, "2025-01-26T13:00:00Z");
         let copies = [
             ProfileCopy {
                 uri: &eu,
@@ -593,7 +593,7 @@ mod tests {
             None
         );
         // Ties go to the latest change.
-        let (fu2, fp2) = profile_at(&followers.space, ALICE, "2026-11-26T09:00:00Z");
+        let (fu2, fp2) = profile_at(&followers.space, ALICE, "2025-01-26T09:00:00Z");
         let tie = [
             ProfileCopy {
                 uri: &fu2,
@@ -622,7 +622,7 @@ mod tests {
         let v = map(&[
             ("$type", t(LIST_SUBSCRIPTION)),
             ("list", sref(&list)),
-            ("createdAt", t("2026-11-26T10:00:00Z")),
+            ("createdAt", t("2025-01-26T10:00:00Z")),
         ]);
         let Ok(Some(Record::ListSubscription(sub))) = validate_record(&uri, &v) else {
             panic!("subscription should validate");
@@ -674,7 +674,7 @@ mod tests {
                     ("cid", t(&Cid::for_drisl(b"x").to_string())),
                 ])),
             ),
-            ("createdAt", t("2026-11-26T10:00:00Z")),
+            ("createdAt", t("2025-01-26T10:00:00Z")),
         ]);
         let Ok(Some(Record::ListSubscription(ps))) = validate_record(&uri, &public) else {
             panic!("public subscription should validate");

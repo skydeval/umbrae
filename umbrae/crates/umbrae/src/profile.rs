@@ -39,9 +39,9 @@
 //! the owner's client says so before the first community audience is
 //! added.
 //!
-//! Before 0.7.3 a profile had one copy per audience. Those copies are
-//! legacy: read them with [`crate::community::profile_for_viewer`] only
-//! until the owner has, or has deleted, a profile space. Migration lists
+//! A legacy profile has one copy per audience. Read such copies with
+//! [`crate::community::profile_for_viewer`], and only while the owner has
+//! no profile space and has never deleted one. Migration lists
 //! only the audiences whose copy matches the newest, and the owner
 //! confirms before the copies are deleted.
 
@@ -147,7 +147,7 @@ pub fn can_view_profile(
 /// Whether `viewer` may see the owner's hidden status at `status_uri`:
 /// it's the owner's `app.bsky.actor.status` at `self` in the same profile
 /// space as the profile at `profile_uri`, the viewer may see that profile
-/// ([`can_view_profile`]), its value is one this version knows
+/// ([`can_view_profile`]), its value is a known one
 /// ([`umbrae_lexicons::STATUS_LIVE`]), and it's current at `now` (an atproto
 /// datetime): before `createdAt` plus `durationMinutes`, or plus
 /// `default_minutes`, the reader's own limit, without one. With no profile,
@@ -461,7 +461,7 @@ mod tests {
             ("displayName".to_string(), t("Alice")),
             ("avatar".to_string(), blob),
             ("audiences".to_string(), Value::Array(audiences)),
-            ("createdAt".to_string(), t("2026-11-27T00:00:00.000Z")),
+            ("createdAt".to_string(), t("2025-01-27T00:00:00.000Z")),
         ])
     }
 
@@ -733,7 +733,7 @@ mod tests {
         let mut m = BTreeMap::from([
             ("$type".to_string(), t(BSKY_STATUS)),
             ("status".to_string(), t(STATUS_LIVE)),
-            ("createdAt".to_string(), t("2026-11-28T10:00:00.000Z")),
+            ("createdAt".to_string(), t("2025-01-28T10:00:00.000Z")),
             (
                 "embed".to_string(),
                 Value::Map(BTreeMap::from([
@@ -771,7 +771,7 @@ mod tests {
         let at = |v: &str, now: &str, s: &Status, ctx: &Ctx| {
             can_view_status(Some(v), &su, s, &uri(), &p, &home, &src, ctx, now, 240)
         };
-        let soon = "2026-11-28T10:59:59Z";
+        let soon = "2025-01-28T10:59:59Z";
         // A follower sees it while it's current; Carol, outside the
         // profile's audiences, never; blocks cut, as for the profile.
         assert!(at(BOB, soon, &s, &OK));
@@ -782,14 +782,14 @@ mod tests {
         };
         assert!(!at(BOB, soon, &s, &blocked));
         // After its duration it isn't shown; an offset is honored.
-        assert!(!at(BOB, "2026-11-28T11:00:00Z", &s, &OK));
-        assert!(at(BOB, "2026-11-28T12:59:00+02:00", &s, &OK));
-        assert!(!at(BOB, "2026-11-28T13:00:00+02:00", &s, &OK));
+        assert!(!at(BOB, "2025-01-28T11:00:00Z", &s, &OK));
+        assert!(at(BOB, "2025-01-28T12:59:00+02:00", &s, &OK));
+        assert!(!at(BOB, "2025-01-28T13:00:00+02:00", &s, &OK));
         // Without a duration, the reader's own limit (240 minutes here).
         let (_, open) = status_of(&[]);
-        assert!(at(BOB, "2026-11-28T13:59:00Z", &open, &OK));
-        assert!(!at(BOB, "2026-11-28T14:00:00Z", &open, &OK));
-        // A value this version doesn't know shows nothing.
+        assert!(at(BOB, "2025-01-28T13:59:00Z", &open, &OK));
+        assert!(!at(BOB, "2025-01-28T14:00:00Z", &open, &OK));
+        // An unrecognised value shows nothing.
         let (_, odd) = status_of(&[("status", t("app.bsky.actor.status#away"))]);
         assert!(!at(BOB, soon, &odd, &OK));
         // A malformed clock shows nothing.
@@ -812,11 +812,10 @@ mod tests {
             )
         };
         assert!(blob(BOB, soon, &thumb));
-        assert!(!blob(BOB, "2026-11-28T11:00:00Z", &thumb));
+        assert!(!blob(BOB, "2025-01-28T11:00:00Z", &thumb));
         assert!(!blob(CAROL, soon, &thumb));
         assert!(!blob(BOB, soon, &png()));
-        // The profile's own blob check is unchanged: it doesn't serve the
-        // status thumb.
+        // The profile's own blob check doesn't serve the status thumb.
         assert!(!can_view_profile_blob(
             Some(BOB),
             &thumb,
@@ -867,10 +866,10 @@ mod tests {
         assert_eq!(unix_seconds("1969-12-31T23:00:00-01:00"), Some(0));
         for bad in [
             "",
-            "2026-11-28",
-            "2026-11-28T10:00:00",
-            "2026-11-28T10:00:00+0100",
-            "2026-1x-28T10:00:00Z",
+            "2025-01-28",
+            "2025-01-28T10:00:00",
+            "2025-01-28T10:00:00+0100",
+            "2025-1x-28T10:00:00Z",
         ] {
             assert_eq!(unix_seconds(bad), None, "{bad}");
         }
@@ -1060,8 +1059,8 @@ mod tests {
         let mut missing = record(vec![]);
         missing.remove("audiences");
         assert!(at(&missing).is_err());
-        // Someone else's group; a community audience naming a space, as in
-        // 0.7, or a malformed ref; a duplicate.
+        // Someone else's group; a community audience naming a space, or a
+        // malformed ref; a duplicate.
         let bobs = group_space(BOB, GROUP).unwrap();
         assert!(at(&record(vec![audience(AUDIENCE_GROUP, Some(&bobs))])).is_err());
         let fake = group_space(ALICE, GROUP).unwrap();

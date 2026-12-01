@@ -99,7 +99,7 @@ mod tests {
     const ALICE: &str = "did:plc:aliceaaaaaaaaaaaaaaaaaaa";
     const LABELER: &str = "did:plc:labelerllllllllllllllll";
     const RKEY: &str = "3mbaaaaaaaal2";
-    const NOW: &str = "2026-11-27T10:00:00.000Z";
+    const NOW: &str = "2025-01-27T10:00:00.000Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -142,14 +142,14 @@ mod tests {
             &at(RKEY),
             &label(
                 &post().to_string(),
-                &[("cid", t(&cid)), ("exp", t("2026-12-01T00:00:00Z"))],
+                &[("cid", t(&cid)), ("exp", t("2025-01-31T00:00:00Z"))],
             ),
         )
         .unwrap();
         assert_eq!(l.record(), Some(&post()));
         assert_eq!(l.cid.map(|c| c.to_string()), Some(cid));
         assert_eq!((l.val.as_str(), l.cts.as_str()), ("spam", NOW));
-        assert_eq!(l.exp.as_deref(), Some("2026-12-01T00:00:00Z"));
+        assert_eq!(l.exp.as_deref(), Some("2025-01-31T00:00:00Z"));
         // Any collection, and extra fields such as src.
         let like = space("everyone")
             .record(ALICE, "tools.umbrae.like", "3mbaaaaaaaaa3")
@@ -170,7 +170,7 @@ mod tests {
         assert!(!bad(RKEY, label(&p, &[("val", t(&"x".repeat(128)))])));
         assert!(bad(RKEY, label(&p, &[("val", t(&"é".repeat(65)))])));
         assert!(bad(RKEY, label(&p, &[("cts", t("yesterday"))])));
-        assert!(bad(RKEY, label(&p, &[("exp", t("2026-12-01"))])));
+        assert!(bad(RKEY, label(&p, &[("exp", t("2025-01-31"))])));
         assert!(bad(RKEY, label(&p, &[("cid", t("not a cid"))])));
         assert!(bad(RKEY, label(&p, &[("$type", t("tools.umbrae.label"))])));
         let mut no_cts = label(&p, &[]);

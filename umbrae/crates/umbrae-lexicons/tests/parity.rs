@@ -1,5 +1,5 @@
 //! Lexicon parity: every upstream record type has an Umbrae equivalent, is
-//! a planned gap, or is not applicable with a reason, and nothing upstream
+//! a gap, or is not applicable with a reason, and nothing upstream
 //! changed since it was last reviewed.
 //!
 //! `parity.json` maps each record type of the snapshot in `upstream/`

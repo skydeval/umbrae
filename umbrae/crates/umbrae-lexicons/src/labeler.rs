@@ -626,7 +626,7 @@ mod tests {
     const LABELER: &str = "did:plc:labelerllllllllllllllll";
     const BOB: &str = "did:plc:bobbbbbbbbbbbbbbbbbbbbbb";
     const RKEY: &str = "3mbaaaaaaaaa2";
-    const NOW: &str = "2026-11-14T10:00:00.000Z";
+    const NOW: &str = "2025-01-14T10:00:00.000Z";
     const SUBJECT: &str = "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa5";
 
     fn t(s: &str) -> Value {
@@ -957,7 +957,7 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        // No keys at all is fine: the DID document's key, as before.
+        // No keys at all is fine: the DID document's key applies.
         assert!(check(LABELER_POLICIES, LABELER, SELF_RKEY, &p(None, None)).is_ok());
         let bad = [
             p(Some("did:key:zNotAKey"), None),

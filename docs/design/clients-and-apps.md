@@ -21,7 +21,7 @@
 | removing a blocked account from the user's groups, followers and list spaces | the existing `manage=update` on those scopes |
 | a private account's own private space (create it, move records in and out, write the rules, approve and remove followers, change serving app) | `space:tools.umbrae.private?collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.feed.like&collection=app.bsky.feed.threadgate&collection=app.bsky.feed.postgate&collection=tools.umbrae.private.rules&collection=tools.umbrae.private.approval&manage=create&manage=update&manage=delete` |
 | replying, liking, reposting and quoting in others' private spaces | `space:tools.umbrae.private?authority=*&collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.feed.like&collection=app.bsky.feed.postgate` |
-| a labeler writing and deleting in-space labels in others' spaces (not yet checked against a PDS) | `space:tools.umbrae.space?authority=*&collection=com.atproto.label.record&action=create&action=delete` |
+| a labeler writing and deleting in-space labels in others' spaces (unverified against a PDS) | `space:tools.umbrae.space?authority=*&collection=com.atproto.label.record&action=create&action=delete` |
 
 **All of Umbrae in one consent.** A client that wants every Umbrae permission at once, including collections added later to these space types, can ask for these six instead of the rows above. Every write still passes each space's own policy.
 
@@ -74,7 +74,7 @@ A space type it doesn't handle, such as a list space, comes back as unknown and 
 
 - **A daily full fetch.** Op replay never learns that a host took a record down, so at least once a day the app drops each repo's cursor before `sync_space`, and every repo is fetched with `getRepo`.
 - **`RecordsTakendown`** (atproto-pds): while any record in a repo is taken down at its host, `getRepo` refuses the whole repo. `sync_space` reports `RepoChange::TakenDown`: the cursor is kept, and the app serves only the held records whose `(collection, rkey, cid)` `listRecords` still lists, dropping the rest. That listing isn't verified, so it only ever removes. A record `listRepoOps` returns but `listRecords` doesn't list is never served.
-- **Known limit:** atproto-pds still returns a taken-down record's value in `listRepoOps`, so op replay can serve it for up to a day, until the next full fetch.
+- **Known limit:** atproto-pds returns a taken-down record's value in `listRepoOps`, so op replay can serve it for up to a day, until the next full fetch.
 
 ## Blobs
 
@@ -107,24 +107,24 @@ A PDS resolves the space type's lexicon when a user grants `space:` scopes. The 
 
 ## Lexicon parity
 
-Every upstream atproto record type has an Umbrae equivalent for hidden data, is a planned gap, or is marked not applicable with a reason. Nothing is left out silently.
+Every upstream atproto record type has an Umbrae equivalent for hidden data, or is marked as a gap or not applicable. Nothing is left out silently.
 
 - **The map** is `umbrae/crates/umbrae-lexicons/parity.json`. Each upstream record type has an entry:
   - `covered`, with its Umbrae equivalents: a `tools.umbrae.*` record, or the native record (`"native": true`) in a space type that declares it. Records the PDS writes itself, the published policy and member list, are marked `infrastructure`.
-  - `gap`, with the `plan` that will cover it.
+  - `gap`, with a `plan` field.
   - `n/a`, with the `reason`.
   - `fields`, optional: upstream properties Umbrae leaves out or diverges on, each with why.
   - `reviewed`: the hash of the upstream definition as last reviewed.
 
   Third-party record types that the reference PDS happens to bundle are listed under `outOfScope`.
-- **The snapshot** is `umbrae/crates/umbrae-lexicons/upstream/`. It holds every record type of bluesky-social/atproto's and bluesky-social/bsky's `lexicons/`, with every definition each one reaches by `ref` or `union`. It also holds the spaces records that are on neither `main` yet, as generated `.defs.js` files from the reference PDS image, with their imports. `SOURCES.json` says which commit and image each file came from.
+- **The snapshot** is `umbrae/crates/umbrae-lexicons/upstream/`. It holds every record type of bluesky-social/atproto's and bluesky-social/bsky's `lexicons/`, with every definition each one reaches by `ref` or `union`. It also holds the spaces records that aren't on either `main`, as generated `.defs.js` files from the reference PDS image, with their imports. `SOURCES.json` says which commit and image each file came from.
 - **The check** is `tests/parity.rs`, part of `scripts/ci.sh`. It never touches the network. It fails when:
   - an upstream record type has no entry, or an entry names one that's gone;
   - a record type's hash differs from `reviewed`. The hash covers the record's whole reference closure, in canonical form, so a change to a shared definition such as `app.bsky.richtext.facet` trips every record that reaches it. Line endings, indentation and key order never do;
   - the snapshot is incomplete, or an entry is malformed;
   - an equivalent isn't a real Umbrae record, or isn't declared by its space type;
   - a space type declares a native record the map doesn't list there, or both a native record and its `tools.umbrae.*` twin.
-- **The refresh:** `scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]` runs on the build machine. It sparse-clones both repositories, copies `@atproto/pds/dist/lexicons/` out of the reference image, rewrites the snapshot, and prints the record types added, removed or changed. Copy `upstream/` back, review each change, update `parity.json` (its fields, the Umbrae side and `reviewed`), and commit both together. Run it before every release tag, and whenever upstream announces lexicon changes.
+- **The refresh:** `scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]` needs Docker. It sparse-clones both repositories, copies `@atproto/pds/dist/lexicons/` out of the reference image, rewrites the snapshot, and prints the record types added, removed or changed. Review each change, update `parity.json` (its fields, the Umbrae side and `reviewed`), and commit both together. Run it before every release tag, and whenever upstream announces lexicon changes.
 - **Native or Umbrae's own:** a new equivalent is the native record where Umbrae adds no fields and changes no meaning. An `at:space` URI naming a record in the same audience doesn't count as a change. Otherwise it's a `tools.umbrae.*` record. A space type never accepts both for one concept.
 
 ## Versioning
@@ -133,7 +133,7 @@ Umbrae uses semver, with Cargo's pre-1.0 rule:
 - a minor bump (0.x.0) is breaking;
 - a patch (0.x.y) is compatible.
 
-Since 0.4.0 the public record and change enums are `#[non_exhaustive]`:
+The public record and change enums are `#[non_exhaustive]`:
 - **For consumers:** match them with a wildcard arm that fails closed (refuse, hide or report).
 - **What it allows:** new record types can arrive in a patch.
 

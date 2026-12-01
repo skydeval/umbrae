@@ -104,7 +104,7 @@ pub enum Update {
     /// then sync the whole space. [`Update::follows_gap`] is always true
     /// for it.
     RegistrationExpired { space_rev: String },
-    /// A kind this version doesn't know (the union is open). Answer it as
+    /// A kind not listed here (the union is open). Answer it as
     /// received, since a refusal can drop the registration, and sync the
     /// whole space.
     Unknown,

@@ -13,7 +13,7 @@ use umbrae_lexicons::{
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Checked {
-    /// A valid hidden-post record (post, like or group name).
+    /// A valid record in a `tools.umbrae.space` space.
     Hidden(Record),
     /// A valid labeler record (label, profile, policies or reasons).
     Labeler(Box<LabelerRecord>),
@@ -30,7 +30,7 @@ pub enum Checked {
     /// published policy and member records, or another app's. Handle or
     /// ignore.
     Other,
-    /// In a space type Umbrae doesn't know.
+    /// In a space type Umbrae doesn't recognise.
     UnknownSpace,
     /// Fails its lexicon or Umbrae's rules: never show it.
     Invalid(Invalid),
@@ -76,7 +76,7 @@ mod tests {
         let post = BTreeMap::from([
             ("$type".to_owned(), t("tools.umbrae.post")),
             ("text".to_owned(), t("hi")),
-            ("createdAt".to_owned(), t("2026-11-14T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-14T10:00:00Z")),
         ]);
         let group = SpaceRef::new("did:example:a", SPACE_TYPE, "3mbbbbbbbbbb2").unwrap();
         let u = group
@@ -89,7 +89,7 @@ mod tests {
             ("$type".to_owned(), t(SPACE_LABEL)),
             ("uri".to_owned(), t(&u.to_string())),
             ("val".to_owned(), t("spam")),
-            ("cts".to_owned(), t("2026-11-27T10:00:00Z")),
+            ("cts".to_owned(), t("2025-01-27T10:00:00Z")),
         ]);
         let l = group
             .record("did:example:c", SPACE_LABEL, "3mbaaaaaaaal2")
@@ -108,7 +108,7 @@ mod tests {
         let block = BTreeMap::from([
             ("$type".to_owned(), t("app.bsky.graph.block")),
             ("subject".to_owned(), t("did:example:b")),
-            ("createdAt".to_owned(), t("2026-11-28T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-28T10:00:00Z")),
         ]);
         let bu = blocks
             .record("did:example:a", "app.bsky.graph.block", "3mbaaaaaaaaa2")
@@ -125,7 +125,7 @@ mod tests {
         let status = BTreeMap::from([
             ("$type".to_owned(), t("app.bsky.actor.status")),
             ("status".to_owned(), t("app.bsky.actor.status#live")),
-            ("createdAt".to_owned(), t("2026-11-28T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-28T10:00:00Z")),
         ]);
         let su = profile
             .record("did:example:a", "app.bsky.actor.status", "self")
@@ -160,7 +160,7 @@ mod tests {
         let native = BTreeMap::from([
             ("$type".to_owned(), t("app.bsky.feed.post")),
             ("text".to_owned(), t("hi")),
-            ("createdAt".to_owned(), t("2026-11-27T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-27T10:00:00Z")),
         ]);
         let private = SpaceRef::new("did:example:a", PRIVATE_SPACE_TYPE, "self").unwrap();
         // The owner's top-level post counts; another account's doesn't.
@@ -179,7 +179,7 @@ mod tests {
         let approval = BTreeMap::from([
             ("$type".to_owned(), t("tools.umbrae.private.approval")),
             ("subject".to_owned(), t("did:example:b")),
-            ("createdAt".to_owned(), t("2026-11-27T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-27T10:00:00Z")),
         ]);
         let own = private
             .record(

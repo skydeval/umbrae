@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "A hidden follow, kept in the follower's own only-me space. Feeds a hidden Following timeline. Separate from approval into a private account's followers space.",
+      "description": "A hidden follow, kept in the follower's own only-me space. Feeds a hidden Following timeline. Separate from a private account's approvals (tools.umbrae.private.approval).",
       "key": "tid",
       "record": {
         "type": "object",

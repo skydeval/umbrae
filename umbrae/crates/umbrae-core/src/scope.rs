@@ -517,7 +517,7 @@ mod tests {
         assert!(SpacePermission::parse("space").is_none());
     }
 
-    /// The "all of Umbrae in one consent" scopes in clients-and-apps.md.
+    /// The documented "all of Umbrae in one consent" scopes.
     #[test]
     fn umbrae_wildcard_scopes_parse_and_round_trip() {
         for s in [
@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn accepts_rkey_shaped_skeys() {
-        for skey in ["self", "3jui7kd54zh2y", "a.b-c_d~e:f", &"x".repeat(512)] {
+        for skey in ["self", "3mbaaaaaaaa22", "a.b-c_d~e:f", &"x".repeat(512)] {
             let s = p(&format!("space:com.example.x?skey={skey}"));
             assert_eq!(s.skey, Pattern::Is(skey.to_string()));
         }

@@ -228,8 +228,8 @@ mod tests {
     #[test]
     fn record_element_format() {
         assert_eq!(
-            record_element("com.example.post", "3mwcj3b6uak2f", "bafyrei"),
-            "com.example.post/3mwcj3b6uak2f/bafyrei"
+            record_element("com.example.post", "3mbaaaaaaaa22", "bafyrei"),
+            "com.example.post/3mbaaaaaaaa22/bafyrei"
         );
         let mut a = LtHash::new();
         a.add_record("com.example.post", "k", "c");

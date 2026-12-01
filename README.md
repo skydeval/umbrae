@@ -23,7 +23,7 @@ Umbrae isn't a server. It's lexicons, rules and protocol code that clients, PDSe
 - **Private labelers:** labels readable only by admitted accounts, labels on hidden posts and accounts, and labels restricted to a permitted list.
 - **Private accounts:** one switch moves an account's posts, reposts and likes into a private space that only its serving app reads, shown to whoever passes the owner's rules (approved followers, follows, mutuals or lists), and back again. Also an approved-followers audience, a hidden profile, hidden follows, and reply and quote gates.
 - **Communities:** a membership kept by a managing app (a serving app, or a PDS that manages its own communities), with no account of its own. Each writer posts in their own space for it, the app is its only reader, and posts that leave show as placeholders. Also author-driven feeds, one profile shown to the audiences it lists, and shareable lists with subscriptions.
-- **Hidden lists:** block, mute and curate lists, personal (in only-me) or shared (subscribers can't see each other). Also exemptions from labels, labelers and lists.
+- **Hidden lists:** mod, curate and reference lists, personal (in only-me) or shared (subscribers can't see each other). Also exemptions from labels, labelers and lists.
 
 The design is documented in [`docs/design/`](docs/design/README.md).
 
@@ -39,7 +39,7 @@ The Rust workspace lives in `umbrae/`.
 | `umbrae-sync` | syncing spaces as an admitted app, over a transport the caller supplies |
 | `umbrae-interop` | an interop harness against the reference spaces PDS |
 
-Wire names follow the spaces spec exactly (`com.atproto.space.*` and the rest), so Umbrae data stays readable by any spaces-aware app and portable between any PDSes that implement spaces. [Aurora-Locus](https://github.com/dollspace-gay/Aurora-Locus) will host spaces using `umbrae-core`.
+Wire names follow the spaces spec exactly (`com.atproto.space.*` and the rest), so Umbrae data stays readable by any spaces-aware app and portable between any PDSes that implement spaces.
 
 The lexicons are published for [Lexicon resolution](https://atproto.com/specs/lexicon) under `umbrae.tools`.
 

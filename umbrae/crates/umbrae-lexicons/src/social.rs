@@ -2,9 +2,8 @@
 //!
 //! - `tools.umbrae.profile`: one record, at `self` in the owner's profile
 //!   space (key `profile`), listing its `audiences`. The serving app shows
-//!   it to anyone in a listed audience. Copies elsewhere (one per audience,
-//!   as in 0.7.x, by the owner) are legacy: still read, until the owner
-//!   saves again.
+//!   it to anyone in a listed audience. Per-audience copies elsewhere, by
+//!   the owner, are legacy: read until the owner saves again.
 //! - `tools.umbrae.follow`: a DID, in the follower's own only-me space.
 //! - `tools.umbrae.threadgate` and `tools.umbrae.postgate`: by a post's
 //!   author, in the post's space, at the post's record key. They name
@@ -81,8 +80,8 @@ pub struct Profile {
     /// When it last changed. Breaks ties between legacy copies.
     pub updated_at: Option<String>,
     /// Who may see it. `Some` exactly when the record is in the owner's
-    /// profile space; `None` for a legacy per-audience copy. Audience types
-    /// this version doesn't know are dropped, so they grant nothing.
+    /// profile space; `None` for a legacy per-audience copy. Unknown
+    /// audience types are dropped, so they grant nothing.
     pub audiences: Option<Vec<Audience>>,
     /// A pinned post: a public `app.bsky.feed.post`, a `tools.umbrae.post`
     /// by the owner in one of its own `tools.umbrae.space` spaces, or the
@@ -157,8 +156,8 @@ pub struct Block {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Status {
-    /// Such as [`crate::STATUS_LIVE`]. A value the reader doesn't know
-    /// shows nothing.
+    /// Such as [`crate::STATUS_LIVE`]. A value the reader doesn't
+    /// recognise shows nothing.
     pub status: String,
     /// The external embed's https `uri`, if any.
     pub external: Option<String>,
@@ -327,7 +326,7 @@ fn pinned_post(v: Option<&Value>, owner: &str) -> Result<Option<StrongRef>, Inva
 /// The audience list. Required; may be empty (the owner alone). Groups
 /// must be the owner's own; duplicates and malformed entries refuse;
 /// unknown types are dropped when read, so they grant nothing. A client
-/// edits the raw record, writing back entries it doesn't know unchanged:
+/// edits the raw record, writing back entries it doesn't recognise unchanged:
 /// rebuilding the record from the parsed [`Profile`] would delete them.
 fn audiences(v: Option<&Value>, owner: &str) -> Result<Vec<Audience>, Invalid> {
     let Some(Value::Array(items)) = v else {
@@ -733,7 +732,7 @@ mod tests {
     const GROUP: &str = "3mbbbbbbbbbb2";
     const OTHER: &str = "3mbbbbbbbbbb3";
     const RKEY: &str = "3mbaaaaaaaaa2";
-    const NOW: &str = "2026-11-20T10:00:00Z";
+    const NOW: &str = "2025-01-20T10:00:00Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())

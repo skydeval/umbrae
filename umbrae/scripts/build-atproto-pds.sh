@@ -1,7 +1,6 @@
 #!/bin/sh
 # Build atproto-crates' atproto-pds as a Docker image for the interop
-# harness (PDS_IMPL=crates sh scripts/interop.sh). Run it on the build
-# machine:
+# harness (PDS_IMPL=crates sh scripts/interop.sh). It needs Docker:
 #   sh scripts/build-atproto-pds.sh
 #
 # The commit is pinned here and moved by hand. The image is tagged

@@ -36,7 +36,7 @@ use umbrae_lexicons::{
 };
 
 const SKEY: &str = "3mbbbbbbbbbb2";
-const CREATED: &str = "2026-11-13T10:00:00.000Z";
+const CREATED: &str = "2025-01-13T10:00:00.000Z";
 
 /// Everyone active, and only the listed blocks.
 struct Ctx(BTreeSet<(String, String)>);
@@ -1655,7 +1655,7 @@ impl umbrae::profile::AudienceSource for Audiences {
     }
 }
 
-/// The 0.10.3 field gaps against a real PDS: a hidden post with self-labels
+/// Upstream fields on existing records, against a real PDS: a hidden post with self-labels
 /// and tags, a member's post with too many tags, a list with
 /// `descriptionFacets` and `labels`, the profile's `pinnedPost` and
 /// `labels`, and a subscription to a public mod list. Each record is
@@ -1916,7 +1916,7 @@ fn show_resp(r: &Resp) -> String {
     format!("HTTP {} {}", r.status, r.error_name())
 }
 
-/// The hidden block and the hidden status (0.10.4), against a real PDS:
+/// The hidden block and the hidden status, against a real PDS:
 /// the block space and its native validation, an app's sync of it on the
 /// owner's delegation and `hidden_blocks`; the status's key rule and open
 /// embed union at the PDS, and Umbrae's embed rule on what syncs back;
@@ -2156,9 +2156,9 @@ pub(crate) fn blocks(
             && s_tid.status != 200
             && s_ok.status == 200
             && profile.as_ref().is_some_and(|p| can_view_profile(Some(&carol.did), &prof_uri, p, &p_state, &everyone, &ctx))
-            && shows(&carol.did, "2026-11-13T10:30:00Z")
-            && !shows(&carol.did, "2026-11-13T11:00:00Z")
-            && !shows(&bob.did, "2026-11-13T10:30:00Z")
+            && shows(&carol.did, "2025-01-13T10:30:00Z")
+            && !shows(&carol.did, "2025-01-13T11:00:00Z")
+            && !shows(&bob.did, "2025-01-13T10:30:00Z")
         {
             Ok(format!("TID key {}", show_resp(&s_tid)))
         } else {
@@ -2235,7 +2235,7 @@ pub(crate) fn blocks(
     Ok(())
 }
 
-/// Hidden verification (0.10.5): the native record in a group, by its
+/// Hidden verification: the native record in a group, by its
 /// authority, checked by the PDS's native validation on write, and synced
 /// back and validated for a member; a member's own verification in the
 /// group, which the PDS takes, refused by Umbrae.
@@ -2336,7 +2336,7 @@ pub(crate) fn vouches(
     Ok(())
 }
 
-/// Starter packs, reference lists, opt-outs and `via` on follow (0.10.6):
+/// Starter packs, reference lists, opt-outs and `via` on follow:
 /// Alice's pack in her group names a reference list of Bob and Dave and a
 /// generator; Bob opts out; Dave's sync validates every record, and the
 /// pack shows Dave alone. Bob follows Dave from the pack in hidden mode,

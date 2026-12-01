@@ -1,9 +1,10 @@
-//! A community on the reference PDS, as v2 has it: per-author community
-//! spaces, read only by the community's app.
+//! A community on the reference PDS: per-author community spaces, read only
+//! by the community's app.
 //!
-//! The harness stands in for the managing app (prism, or a PDS managing its
-//! own communities), behind the TLS front end, under a DID in the mock PLC.
-//! It answers `com.atproto.managedspace.checkAccess` as the design says:
+//! The harness stands in for the managing app (a serving app, or a PDS
+//! managing its own communities), behind the TLS front end, under a DID in
+//! the mock PLC. It answers `com.atproto.managedspace.checkAccess` as
+//! `docs/design/communities.md` says:
 //! nothing unless the service auth names the space's authority, the app and
 //! `checkAccess`; nothing for a space it doesn't map, or whose authority
 //! isn't a writer; nothing, ever, for an account; and with no account,
@@ -57,7 +58,7 @@ const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const KEY: &str = "art";
 const TOKEN: &str = "community-notify-token-0123456789abcdef";
-const CREATED: &str = "2026-11-27T12:00:00.000Z";
+const CREATED: &str = "2025-01-27T12:00:00.000Z";
 
 #[derive(Debug, Clone)]
 struct Call {

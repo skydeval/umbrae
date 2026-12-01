@@ -2,7 +2,8 @@
 //!
 //! The harness stands in for Alice's serving app, behind the TLS front end,
 //! under a DID in the mock PLC. It answers `checkAccess` for her private
-//! space (`tools.umbrae.private` at `self`) as the design says: nothing
+//! space (`tools.umbrae.private` at `self`) as
+//! `docs/design/private-accounts.md` says: nothing
 //! unless the service auth names the space's authority, the app and
 //! `checkAccess`; with `repo` absent, `read` for its own attested client
 //! only; with `repo` set, never `read`, and `write` while that account
@@ -61,7 +62,7 @@ const APP_SERVICE: &str = "umbrae_app";
 const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const TOKEN: &str = "private-notify-token-0123456789abcdef";
-const CREATED: &str = "2026-11-27T12:00:00.000Z";
+const CREATED: &str = "2025-01-27T12:00:00.000Z";
 /// A public follow, as the app's public-graph index reads it.
 const BSKY_FOLLOW: &str = "app.bsky.graph.follow";
 const PNG_1X1: &str =

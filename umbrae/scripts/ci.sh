@@ -1,7 +1,7 @@
 #!/bin/sh
 # The full CI run. Builds and tests everything; any failure fails the run.
 #
-# Run it on the build machine from the repo root, never on a workstation:
+# Run it from the workspace root:
 #   sh scripts/ci.sh
 set -eu
 

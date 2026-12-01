@@ -264,9 +264,9 @@ mod tests {
     fn writer(did: &str) -> Writer {
         Writer {
             did: did.into(),
-            repo_rev: "3mwdjaaaaaaaa".into(),
+            repo_rev: "3mbaaaaaaaa22".into(),
             data: [7; 32],
-            space_rev: "3mwdkaaaaaaaa".into(),
+            space_rev: "3mbaaaaaaaa23".into(),
         }
     }
 
@@ -359,9 +359,9 @@ mod tests {
 
     fn writer_value() -> Map {
         Map::from([
-            ("repoRev".to_owned(), Value::Text("3mwdjaaaaaaaa".into())),
+            ("repoRev".to_owned(), Value::Text("3mbaaaaaaaa22".into())),
             ("data".to_owned(), Value::Bytes(vec![7; 32])),
-            ("spaceRev".to_owned(), Value::Text("3mwdkaaaaaaaa".into())),
+            ("spaceRev".to_owned(), Value::Text("3mbaaaaaaaa23".into())),
         ])
     }
 

@@ -73,7 +73,7 @@ The placement helpers take the actor. **In a community**, everyone writes only i
 - **Notification choices:**
   - the authority's own, at `self`, in only-me;
   - `createdAt` a datetime; `updatedAt`, when present, a datetime; `newPosts`, when present, a string of at most 64 bytes, kept as written;
-  - no hidden-URI rule, so later fields that name groups or communities don't make an older reader drop the record.
+  - no hidden-URI rule, and unknown fields are ignored, so a field a reader doesn't recognise never makes it drop the record.
 - **Everything else:** unknown fields are allowed, as Lexicon evolution allows. Collections that aren't Umbrae's are left to the caller.
 
 ## Who sees what
@@ -98,7 +98,7 @@ Where a block between the viewer and a hidden post's author or authority, in eit
 - **Which blocks:** public blocks and list blocks, hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) and block-action subscriptions to hidden or public mod lists, wherever the app knows of them. A client applying its viewer's own subscriptions shows the same notice.
 - **The shape:** `{uri, blocked: true, author: {did, viewer: {blockedBy?, blocking?}}}`. `uri` is the post's `at:space` URI, a plain string; `viewer` says which way the block runs, where the app knows.
 - **Only the reason:** where anything else hides the post too (deleted, its author no longer a writer, a policy failing, not held), the app shows the unavailable placeholder, so a block never reveals that a removed author is behind it.
-- **Only the two parties:** a third party gets the post, the placeholder or not found, as before. A hidden block gives it nothing new.
+- **Only the two parties:** a third party gets the post, the placeholder or not found, as without the block. A hidden block gives it nothing new.
 
 ## New-post notifications
 
@@ -131,7 +131,6 @@ A missing record means `off` too (`NewPosts::from_prefs`). `NewPosts::covers` sa
 - **Groups the app can't read,** such as one whose `allowedApps` leaves it out, give nothing.
 - **A deletion** carries no time, so posts between it and the app's next sync still notify under the old level.
 - **A lost history** starts again from the record as it stands, from when the app lost it.
-- **Later:** optional per-group or per-community exceptions. They'll be additive fields that an older app ignores.
 
 ## Verifications and feed generators
 

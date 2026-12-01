@@ -47,7 +47,7 @@ fn nested_array_lengths_do_not_add_up() {
     LARGEST.store(0, Ordering::Relaxed);
     assert!(drisl::decode(&input).is_err());
     let largest = LARGEST.load(Ordering::Relaxed);
-    // Before the cap, each level reserved about a megabyte of slots.
+    // Without the cap, each level would reserve about a megabyte of slots.
     assert!(
         largest < input_size,
         "largest allocation {largest} bytes for {input_size} bytes of input"

@@ -57,8 +57,8 @@ pub enum Rule {
 }
 
 /// `tools.umbrae.private.rules`: who may see a private account's records.
-/// Rule types this version doesn't know, and malformed rules, are dropped,
-/// so they grant nothing. An empty `allow` means the owner alone.
+/// Unknown rule types, and malformed rules, are dropped, so they grant
+/// nothing. An empty `allow` means the owner alone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rules {
@@ -66,8 +66,8 @@ pub struct Rules {
     pub created_at: String,
     pub updated_at: Option<String>,
     /// `approvalsInSpace`: approved followers are the owner's approvals
-    /// only. `false` (or absent) while an account made private before
-    /// approvals may still be migrating from its followers space.
+    /// only. `false` (or absent): approved followers may also count
+    /// members of the owner's followers space.
     pub approvals_in_space: bool,
 }
 
@@ -355,7 +355,7 @@ mod tests {
     const CAROL: &str = "did:plc:carolcccccccccccccccccccc";
     const P1: &str = "3mbpaaaaaaa22";
     const RKEY: &str = "3mbpaaaaaaa2e";
-    const NOW: &str = "2026-11-27T12:00:00.000Z";
+    const NOW: &str = "2025-01-27T12:00:00.000Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -700,7 +700,7 @@ mod tests {
         let mut undated = r.clone();
         undated.remove("createdAt");
         assert!(check(ALICE, PRIVATE_RULES, SELF_RKEY, &undated).is_err());
-        // The migration marker: absent is false, a boolean is read, and
+        // approvalsInSpace: absent is false, a boolean is read, and
         // anything else refuses the record.
         assert!(!parsed.approvals_in_space);
         for (v, want) in [

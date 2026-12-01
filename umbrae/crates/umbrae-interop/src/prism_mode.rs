@@ -13,7 +13,7 @@ use umbrae::space::{community_space, managed_policy};
 use umbrae_core::policy::Policy;
 use umbrae_lexicons::{CommunityRef, POST};
 
-const CREATED: &str = "2026-11-27T12:00:00.000Z";
+const CREATED: &str = "2025-01-27T12:00:00.000Z";
 
 fn policy_json(policy: &Policy) -> Value {
     let mut p = json!({ "$type": "com.atproto.managedspace.policy" });

@@ -19,8 +19,8 @@ The permissioned counterpart of `app.bsky.graph.list`.
 
 - **`mod`** is a moderation list, **`curate`** a curation list.
 - **Whether a mod list mutes or blocks** is chosen by whoever applies it, in their own subscription (below). The list itself doesn't say.
-- **Legacy `block` and `mute`** still validate. They read as mod lists with that value as their **default action** (`Purpose::Block`, `Purpose::Mute`).
-- **`reference`** is a list of actors used only for reference, such as within a starter pack (`Purpose::Reference`). It isn't applied as moderation and isn't read as a feed. It extends the lexicon's `purpose` enum, so readers older than 0.10.6 refuse such a list, which fails closed.
+- **Legacy `block` and `mute`** validate. They read as mod lists with that value as their **default action** (`Purpose::Block`, `Purpose::Mute`).
+- **`reference`** is a list of actors used only for reference, such as within a starter pack (`Purpose::Reference`). It isn't applied as moderation and isn't read as a feed. It's in the lexicon's `purpose` enum; a reader that doesn't recognise it refuses such a list, which fails closed.
 - **New lists** are written with `mod`, `curate` or `reference` only.
 - **A legacy list keeps its purpose on every edit** (a rename, a new picture, a new description). Clients show it as a mod list, with its default as the suggested action. Rewriting it to `mod` would turn it off for subscribers who have no `action`, which the owner can't fix.
 
@@ -65,7 +65,7 @@ A shared list is its own space, type `tools.umbrae.listSpace`, key a TID, with t
 - **What a subscription may name:**
   - a `tools.umbrae.list` in a `tools.umbrae.space` space: only-me, a group, a community space or an everyone space;
   - a shared list: rkey `self` in a `tools.umbrae.listSpace` space with a TID key, by its authority. Subscribing doesn't make anyone a member: the owner still adds subscribers;
-  - a public `app.bsky.graph.list`. Validation can't see a public list's purpose, so the client fetches the list itself and `umbrae::list::public_list_action(viewer, list_uri, purpose, subscriptions)` resolves it: `#modlist` applies the strongest `action`; `#curatelist`, `#referencelist` and anything else apply nothing. Readers older than 0.10.3 drop such a subscription, which fails closed.
+  - a public `app.bsky.graph.list`. Validation can't see a public list's purpose, so the client fetches the list itself and `umbrae::list::public_list_action(viewer, list_uri, purpose, subscriptions)` resolves it: `#modlist` applies the strongest `action`; `#curatelist`, `#referencelist` and anything else apply nothing. A reader that doesn't accept public lists drops such a subscription, which fails closed.
 - **The owner applies their own list the same way,** with a subscription to it in their own only-me. One record type covers every use.
 - **A list nobody subscribes to applies to nobody,** its owner included. The owner's client subscribes the owner when it creates a mod list, with the action chosen in the dialog.
 - **Asking first:** a client that finds a new shared mod list it's a member of, or subscribes to a mod list in a group or community, asks mute or block before it writes the subscription. Until then nothing applies.
@@ -73,7 +73,7 @@ A shared list is its own space, type `tools.umbrae.listSpace`, key a TID, with t
 - **Resolution** (`umbrae::list::list_action`), for one viewer and one list:
   - **curate:** nothing;
   - **mod:** the strongest `action` among the viewer's subscriptions to it, `block` over `mute`; with none carrying an `action`, nothing;
-  - **legacy `block` or `mute`:** each subscription counts as its `action`, or the default without one, and the strongest applies. With no subscription, the owner (the list record's author) applies the default, and so does a member of the list's list space, whose membership was their subscription before 0.10.0. Once the viewer writes a subscription, it rules.
+  - **legacy `block` or `mute`:** each subscription counts as its `action`, or the default without one, and the strongest applies. With no subscription, the owner (the list record's author) applies the default, and so does a member of the list's list space. Once the viewer writes a subscription, it rules.
 - **Visibility first:** apply only a list the viewer may still see: `can_view_list_subscription` for a subscription, or the owner's own read. `list_action` doesn't check it.
 - **Changing mute to block** is an edit to the subscription. Clients keep one subscription per list.
 

@@ -3,10 +3,9 @@
 //!
 //! Only the space's authority writes it, and only there. `newPosts` keeps
 //! its raw string: `off`, `groups` and `all` are known, and anything else
-//! means off to a reader that doesn't know it (`umbrae::notify`). Unknown
-//! fields pass, and nothing refuses a hidden URI in it, so later fields
-//! (per-group or per-community exceptions) don't make older readers drop
-//! the record.
+//! means off (`umbrae::notify`). Unknown fields pass, and nothing refuses a
+//! hidden URI in it, so an unrecognised field never makes a reader drop the
+//! record.
 
 use crate::validate::{datetime, is_datetime, Invalid};
 use crate::{SELF_RKEY, SPACE_TYPE};
@@ -75,8 +74,8 @@ mod tests {
 
     const ALICE: &str = "did:plc:aliceaaaaaaaaaaaaaaaaaaa";
     const BOB: &str = "did:plc:bobbbbbbbbbbbbbbbbbbbbbb";
-    const NOW: &str = "2026-11-30T10:00:00.000Z";
-    const LATER: &str = "2026-11-30T11:00:00.000Z";
+    const NOW: &str = "2025-01-30T10:00:00.000Z";
+    const LATER: &str = "2025-01-30T11:00:00.000Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -131,13 +130,13 @@ mod tests {
                 Some("following"),
                 None,
             ),
-            // Unknown fields pass, a hidden URI in one included: later
-            // exceptions will name groups.
+            // Unknown fields pass, a hidden URI in one included: an unknown
+            // field may name a space.
             (
                 prefs(&[
                     ("newPosts", t(NEW_POSTS_GROUPS)),
                     (
-                        "exceptions",
+                        "unknownField",
                         Value::Array(vec![t(&SpaceRef::new(BOB, SPACE_TYPE, "3mbbbbbbbbbb2")
                             .unwrap()
                             .to_string())]),
@@ -195,7 +194,7 @@ mod tests {
             prefs(&[("newPosts", Value::Bool(true))]),
             prefs(&[("updatedAt", t("yesterday"))]),
             prefs(&[("updatedAt", Value::Integer(0))]),
-            prefs(&[("createdAt", t("2026-11-30"))]),
+            prefs(&[("createdAt", t("2025-01-30"))]),
             prefs(&[("$type", t(POST))]),
         ] {
             assert!(in_only_me(&bad).is_err(), "{bad:?}");

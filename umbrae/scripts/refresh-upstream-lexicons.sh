@@ -1,20 +1,19 @@
 #!/bin/sh
 # Refresh the upstream lexicon snapshot (crates/umbrae-lexicons/upstream/)
-# that the parity test checks parity.json against. Run it on the build
-# machine from the workspace root, like ci.sh:
+# that the parity test checks parity.json against. It needs Docker. Run it
+# from the workspace root, like ci.sh:
 #   sh scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]
 #
 # The refs default to main. It sparse-clones the lexicons/ directories of
 # bluesky-social/atproto and bluesky-social/bsky, copies
 # @atproto/pds/dist/lexicons/ out of the reference spaces PDS image with
-# docker create and docker cp (the spaces record types are on neither main
-# yet, and the image carries only generated .defs.js files for them), and
+# docker create and docker cp (the spaces record types aren't on either
+# main, and the image carries only generated .defs.js files for them), and
 # runs the refresh_upstream example, which rewrites the snapshot and prints
 # the record types added, removed and changed.
 #
-# Then copy upstream/ back to the working tree, re-review every changed
-# record type, update parity.json (its fields, the Umbrae side, and
-# reviewed), and commit both together.
+# Then review every changed record type, update parity.json (its fields,
+# the Umbrae side, and reviewed), and commit both together.
 set -eu
 
 ATPROTO_REF=${1:-main}
@@ -63,4 +62,4 @@ REFRESHED=$(date -u +%F) ATPROTO_COMMIT=$ATPROTO_COMMIT BSKY_COMMIT=$BSKY_COMMIT
 	IMAGE=$IMAGE IMAGE_REVISION=$IMAGE_REVISION IMAGE_DIGEST=$IMAGE_DIGEST \
 	cargo run -q -p umbrae-lexicons --example refresh_upstream -- \
 	"$tmp/atproto/lexicons" "$tmp/bsky/lexicons" "$tmp/r" "$out"
-echo "== done: copy $out back and update parity.json"
+echo "== done: update parity.json"

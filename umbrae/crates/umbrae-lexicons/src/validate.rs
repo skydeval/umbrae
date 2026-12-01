@@ -210,7 +210,7 @@ pub enum Record {
     List(List),
     ListItem(ListItem),
     Exemption(Exemption),
-    /// A hidden profile, one per audience.
+    /// A hidden profile, listing its audiences.
     Profile(Box<Profile>),
     /// A hidden follow, in only-me.
     Follow(Follow),
@@ -898,7 +898,7 @@ mod tests {
     const SKEY: &str = "3mbbbbbbbbbb2";
     const OTHER_SKEY: &str = "3mbbbbbbbbbb3";
     const RKEY: &str = "3mbaaaaaaaaa2";
-    const NOW: &str = "2026-11-13T10:00:00.000Z";
+    const NOW: &str = "2025-01-13T10:00:00.000Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -1710,19 +1710,19 @@ mod tests {
     #[test]
     fn datetimes() {
         for ok in [
-            "2026-11-13T10:00:00Z",
-            "2026-11-13T10:00:00.123456Z",
-            "2026-11-13T10:00:00+05:30",
+            "2025-01-13T10:00:00Z",
+            "2025-01-13T10:00:00.123456Z",
+            "2025-01-13T10:00:00+05:30",
         ] {
             assert!(is_datetime(ok), "{ok}");
         }
         for bad in [
-            "2026-11-13",
-            "2026-11-13T10:00:00",
-            "2026-13-13T10:00:00Z",
-            "2026-11-13T10:00:00.Z",
-            "2026-11-13T10:00:00-00:00",
-            "2026-11-13 10:00:00Z",
+            "2025-01-13",
+            "2025-01-13T10:00:00",
+            "2025-13-13T10:00:00Z",
+            "2025-01-13T10:00:00.Z",
+            "2025-01-13T10:00:00-00:00",
+            "2025-01-13 10:00:00Z",
             "0000-01-01T00:00:00Z",
         ] {
             assert!(!is_datetime(bad), "{bad}");

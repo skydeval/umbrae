@@ -1043,7 +1043,7 @@ mod tests {
             Map::from([
                 ("$type".to_string(), t(BSKY_BLOCK)),
                 ("subject".to_string(), t(subject)),
-                ("createdAt".to_string(), t("2026-11-28T10:00:00Z")),
+                ("createdAt".to_string(), t("2025-01-28T10:00:00Z")),
             ])
         };
         let space = blocks_space(ALICE).unwrap();

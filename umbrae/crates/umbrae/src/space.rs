@@ -30,8 +30,8 @@
 //!
 //! A managed space's membership is held by its managing app, which the
 //! PDS asks through `com.atproto.managedspace.checkAccess`. That app may be
-//! prism, or a PDS such as Aurora-Locus managing its own communities:
-//! Umbrae doesn't care which. Nothing is published as member records; a
+//! a serving app, or a PDS managing its own communities: Umbrae doesn't
+//! care which. Nothing is published as member records; a
 //! reader learns who may see what from the managing app.
 //!
 //! A community has no space of its own. Each writer keeps a community space
@@ -43,7 +43,7 @@
 //!   authority isn't a writer;
 //! - nothing when `repo` names an account: members read through the app,
 //!   and nobody writes into another's space;
-//! - one exception (rule 4a): `repo` the community's named labeler, with no
+//! - one exception, for the community's labeler: `repo` that labeler, with no
 //!   `clientId`, gets `{read: false, write: true}`, so its in-space labels
 //!   enter the writer set. Only its label records count
 //!   ([`crate::access::is_label_writer`]). The labeler with a `clientId`,
@@ -475,7 +475,7 @@ mod tests {
             check_community_policy(&s, &art, &group_policy(None)),
             Err(Misconfigured::WrongPolicy)
         );
-        // The old fixed key is no community space.
+        // A fixed `community` key is no community space.
         let old = SpaceRef::new(ALICE, SPACE_TYPE, "community").unwrap();
         assert!(!is_community_space(&old) && !is_managed(&old));
     }

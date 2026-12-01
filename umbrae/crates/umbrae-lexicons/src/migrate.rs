@@ -1,12 +1,12 @@
 //! Moving stored records to the `at:space/` URI form.
 //!
-//! The PDS migrates its own internal space URIs, but not URIs stored inside
-//! record values. A record written before the change holds old-form refs
-//! (`at://{did}/space/...`), which no longer parse, so validation drops it.
+//! A PDS migrates its own internal space URIs, but not URIs stored inside
+//! record values. A record that holds refs in the legacy form
+//! (`at://{did}/space/...`) doesn't parse, so validation drops it.
 //! [`upgrade_space_uris`] rewrites them. The record's author then writes the
 //! result back with `com.atproto.space.putRecord` at the same key.
 //!
-//! - **Whole strings only:** a string value that is exactly an old-form space
+//! - **Whole strings only:** a string value that is exactly a legacy-form space
 //!   or space-record URI is rewritten, wherever it sits in the record.
 //!   Nothing inside prose is touched. Validation already refuses hidden URIs
 //!   in text, so a record that has one stays refused.
@@ -18,8 +18,8 @@
 use umbrae_core::drisl::Value;
 use umbrae_core::uri::upgrade_legacy;
 
-/// Rewrite every old-form space URI string in `value` to the new form, in
-/// place. Returns how many strings changed; 0 means the record needs no
+/// Rewrite every legacy-form space URI string in `value` to the `at:space/`
+/// form, in place. Returns how many strings changed; 0 means the record needs no
 /// rewrite.
 pub fn upgrade_space_uris(value: &mut Value) -> usize {
     match value {

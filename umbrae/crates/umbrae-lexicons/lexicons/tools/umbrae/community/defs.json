@@ -30,7 +30,7 @@
     },
     "blockedPost": {
       "type": "object",
-      "description": "The block notice, shown in place of a hidden post, as app.bsky.feed.defs#blockedPost is for a public one, where a block between the viewer and the post's author, in either direction, is the only thing hiding it: a public block or list block, a hidden block, or a block-action subscription to a hidden or public mod list, wherever the app knows of it. Shown only to the two parties; anyone else gets unavailablePost or not found, as before. Where something besides the block also hides the post (deleted, its author no longer a writer, a policy failing, not held), the app shows unavailablePost instead, so a block never reveals that a removed author is behind it.",
+      "description": "The block notice, shown in place of a hidden post, as app.bsky.feed.defs#blockedPost is for a public one, where a block between the viewer and the post's author, in either direction, is the only thing hiding it: a public block or list block, a hidden block, or a block-action subscription to a hidden or public mod list, wherever the app knows of it. Shown only to the two parties; anyone else gets unavailablePost or not found. Where something besides the block also hides the post (deleted, its author no longer a writer, a policy failing, not held), the app shows unavailablePost instead, so a block never reveals that a removed author is behind it.",
       "required": [
         "uri",
         "blocked",

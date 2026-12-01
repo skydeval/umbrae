@@ -1,6 +1,6 @@
 #!/bin/sh
-# Interop run: a spaces PDS against a syncer built on umbrae-core. Run it on
-# the build machine from the workspace root:
+# Interop run: a spaces PDS against a syncer built on umbrae-core. It needs
+# Docker. Run it from the workspace root:
 #   sh scripts/interop.sh                   # the reference PDS
 #   PDS_IMPL=crates sh scripts/interop.sh   # atproto-pds (atproto-crates)
 #

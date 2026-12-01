@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.15] - 2026-12-01
+
+### Changed
+- Documentation and test cleanup; no behaviour change. Lexicons are republished with this release.
+
 ## [0.10.14] - 2026-12-01
 
 ### Changed
@@ -17,7 +22,7 @@ New-post notifications. An account chooses, in its only-me space, whether its se
 
 ### Added
 - `tools.umbrae.notificationPrefs` (`NOTIFICATION_PREFS`) at `self` in the owner's only-me space: `{newPosts?, createdAt, updatedAt?}`. `newPosts` has the known values `groups` (top-level posts in the groups and followers spaces the account can read) and `all` (those, plus its communities). `off`, a missing record, a missing `newPosts` or any other value mean nothing. The `tools.umbrae.space` space type lists the collection.
-- Validation: `Record::NotificationPrefs(NotificationPrefs)`, the space's authority's own, at `self`, in only-me, and refused anywhere else or by anyone else. `newPosts` is kept as written, at most 64 bytes. There's no hidden-URI rule, so later fields naming groups or communities won't make older readers drop the record. `NEW_POSTS_OFF`, `NEW_POSTS_GROUPS` and `NEW_POSTS_ALL`.
+- Validation: `Record::NotificationPrefs(NotificationPrefs)`, the space's authority's own, at `self`, in only-me, and refused anywhere else or by anyone else. `newPosts` is kept as written, at most 64 bytes. There's no hidden-URI rule, and unknown fields are ignored, so a field a reader doesn't recognise never makes it drop the record. `NEW_POSTS_OFF`, `NEW_POSTS_GROUPS` and `NEW_POSTS_ALL`.
 - `umbrae::notify`:
   - `NewPosts` (`parse`, `from_prefs`, `as_str`), with an unknown value read as `Off`, and `NewPosts::covers(space)`: a group or `followers` for `Groups`, community spaces as well for `All`, never only-me, the profile, the block space, `everyone`, a list space or a private space;
   - `prefs_since_ms`: `updatedAt`, else `createdAt`;
@@ -96,7 +101,7 @@ Private posts in a Following feed. With one call per serving app, a client can s
 
 ## [0.10.8] - 2026-11-29
 
-Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as with a public block, and only it learns so: the block stays out of the public repo, and third parties see nothing new. This reverses 0.10.4's rule that a hidden block never shows a notice.
+Hidden-block notices. A hidden-blocked account is told it's blocked, exactly as with a public block, and only it learns so: the block stays out of the public repo, and third parties see nothing new. In 0.10.4, a hidden block showed no notice.
 
 ### Added
 - `tools.umbrae.community.defs#blockedPost` (`BLOCKED_POST`) and `#blockedAuthor`: `{uri, blocked: true, author: {did, viewer: {blockedBy?, blocking?}}}`, mirroring `app.bsky.feed.defs#blockedPost`, with `uri` a plain string (an `at:space` URI). Serving apps show it for a hidden post where a block either way between the viewer and the author, public or hidden, a list block or a block-action subscription, is the only thing hiding it; otherwise the placeholder, as before, so a block never reveals that a removed author is behind it.
@@ -129,7 +134,7 @@ A follower of a private account can unfollow. The approval stays the owner's rec
 
 ## [0.10.6] - 2026-11-28
 
-0.10.2 to 0.10.5 were built and tested as separate steps and are released together in 0.10.6. They have no tags of their own.
+0.10.2 to 0.10.5 were not released separately.
 
 Starter packs, reference lists and opt-outs, and `via` on hidden follows. With this release every upstream record type in scope has an Umbrae equivalent or a reason it has none: the parity map has no gaps left.
 
@@ -170,7 +175,7 @@ Hidden blocks and the hidden status. A hidden block locks the blocked account ou
 - The block space: `tools.umbrae.space` at key `blocks` (`BLOCKS_SKEY`, `blocks_space`), with the personalspace policy, which `check_policy` accepts there and nothing else. It holds native `app.bsky.graph.block` records (`BSKY_BLOCK`) at TIDs, by the owner, with a subject other than the owner, returned as `Record::Block` (`Block`). Any other Umbrae record there is refused.
 - `umbrae::access::hidden_blocks(space, records)`: the owner's valid blocks' subjects. Apps that gate the owner's hidden content fold them into `ViewContext::blocked`, so every rule that denies on a block denies, `can_view_private` and the private app's `checkAccess` `write` included. No trait gains a method. The access docs say how to keep a hidden block from ever showing as a block notice.
 - `tools.umbrae.community.registerBlocks {key, delegationToken}` (`COMMUNITY_REGISTER_BLOCKS`): a member hands a community app its block list; the app syncs it with its attestation, answers `NotAllowed` to non-members, and on `BlocksNotFound` drops the list it held.
-- The hidden status: native `app.bsky.actor.status` (`BSKY_STATUS`) at `self` in the profile space, by the owner, returned as `Record::Status` (`Status`). Its embed is `app.bsky.embed.external` only, with an https link, and its thumb an image; the PDS takes any embed, so that rule is Umbrae's. `STATUS_LIVE` is the one value this version shows.
+- The hidden status: native `app.bsky.actor.status` (`BSKY_STATUS`) at `self` in the profile space, by the owner, returned as `Record::Status` (`Status`). Its embed is `app.bsky.embed.external` only, with an https link, and its thumb an image; the PDS takes any embed, so that rule is Umbrae's. `STATUS_LIVE` is the one value shown.
 - `umbrae::profile::can_view_status`, exactly where `can_view_profile` passes, while the status is current (`createdAt` plus `durationMinutes`, or the reader's own limit), and `can_view_status_blob` for its thumb. `can_view_profile_blob` is unchanged.
 - `tools.umbrae.actor.getProfile` may return `status`; `getProfileBlob` serves a current status's thumb.
 - Interop coverage on both PDSes: the block space created with the personalspace policy; the PDS's native block validation, and Umbrae's refusal on sync of what `validate: false` and an owner-subject block let through; an app's sync of the block space on the owner's delegation with `hidden_blocks` giving the blocked account, and the blocked account's own delegation refused; a status whose images embed the PDS takes and Umbrae refuses, a TID key the PDS refuses, and the external status shown to an admitted viewer during its hour and not after; only-me read by an app on the owner's delegation; a blocked group member removed by the owner's client and then refused a credential; the stand-in private app answering no `write` for a hidden-blocked approved account, which stays out of the writer set, with `getAccess` answering `requested`; the stand-in community app taking `registerBlocks` with no `checkAccess`, hiding the owner's reply from the blocked reader, refusing a non-member, and dropping the list on `BlocksNotFound` after the block space is deleted.
@@ -301,7 +306,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ## [0.8.0] - 2026-11-27
 
 ### Changed
-- **Breaking:** a community is a membership kept by a managing app, not an account. It's named by `CommunityRef {app, key}` (`tools.umbrae.community.defs#communityRef`): the app's `did#serviceId` and a key unique within it. There's no community account, repo or declaration. The 0.7 community switches were never turned on, so nothing migrates.
+- **Breaking:** a community is a membership kept by a managing app, not an account. It's named by `CommunityRef {app, key}` (`tools.umbrae.community.defs#communityRef`): the app's `did#serviceId` and a key unique within it. There's no community account, repo or declaration. There is no migration from 0.7 communities.
 - **Breaking:** each writer keeps their community records in their own space: `community_space(author, &ref)`, a `tools.umbrae.space` keyed `community_skey(ref)` (`c-` and 32 base32 characters of a SHA-256 over the ref), with a published managed policy naming the app. Only the authority's records count there.
 - **Breaking:** the app is the only reader of community spaces. It answers `checkAccess` with nothing for any account, and with `read` only for its own attested client while the space's authority is a writer. Members read through the app, so a removal takes effect at its next request.
 - **Breaking:** `SpaceState` gains `community`, the ref the app maps a community space to. A community space shows only with it set, a policy passing `check_community_policy`, and a writer authority. `is_writer` is authority-only there.
@@ -340,12 +345,12 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 ### Changed
 - Migration from copies: list only the audiences whose copy matches the newest content, carry nothing over from a copy that differs, and let the owner confirm before the copies are deleted. 0.7.3 merged pictures across copies, which could show one audience's face to another.
 - Readers ignore legacy copies once the owner has, or has deleted, a profile space, not just while a record exists, so deleting the record doesn't bring the copies back.
-- Clients editing a profile keep audience entries they don't know.
+- Clients editing a profile keep audience entries they don't recognise.
 
 ## [0.7.3] - 2026-11-27
 
 ### Added
-- One hidden profile for every audience. Per-audience copies drifted apart, because an edit only reached the copy being edited. Now:
+- One hidden profile for every audience, so an edit reaches every audience at once:
   - `tools.umbrae.profile` lives at `self` in the owner's profile space: the key `profile` (`profile_space`, `PROFILE_SKEY`), the group policy, and no members;
   - the record lists its `audiences`: followers, one of the owner's groups, a community the owner is in, or everyone the serving app admits;
   - the serving app reads it on the owner's delegation, and shows it and its blobs to anyone in a listed audience (`can_view_profile`, `can_view_profile_blob`, `AudienceSource`). A profile space with members shows the profile to nobody.
@@ -400,7 +405,7 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - `PronounSet`, `ProfileLink`, `MAX_PROFILE_LINKS`, `MAX_LINK_TITLE`, `MAX_PRONOUN_SETS` and `MAX_PRONOUN_FORMS`.
 
 ### Changed
-- **Breaking:** `Profile` gains fields and is `#[non_exhaustive]`, so later fields can arrive in a patch.
+- **Breaking:** `Profile` gains fields and is `#[non_exhaustive]`, so fields can be added in a patch.
 
 ## [0.5.0] - 2026-11-25
 
@@ -408,14 +413,14 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
 - **Breaking:** space URIs use the `at:space/` form from the spaces spec (proposal 0016, merged 2026-11-25):
   - a space is `at:space/{spaceDid}/{spaceType}/{skey}`;
   - a record is `at:space/{spaceDid}/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}`.
-  `SpaceRef` and `SpaceRecordUri` format and parse only this form. The old `at://{did}/space/...` form fails with `UriError::LegacyForm`.
+  `SpaceRef` and `SpaceRecordUri` format and parse only this form. The legacy `at://{did}/space/...` form fails with `UriError::LegacyForm`.
 - **Breaking:** `UriError` gains `LegacyForm` and is `#[non_exhaustive]`.
-- `is_space_uri` and `contains_space_uri` also match the new form (any case), and still match the old one, so neither form is ever taken for a public URI or let through into public text.
+- `is_space_uri` and `contains_space_uri` also match the new form (any case), and still match the legacy one, so neither form is ever taken for a public URI or let through into public text.
 - Commits, MACs, credential subjects and notifications carry the new form, as the reference PDS now does.
 
 ### Added
-- `SPACE_URI_PREFIX`, `SpaceRef::parse_legacy`, `SpaceRecordUri::parse_legacy`, `is_legacy_space_uri` and `upgrade_legacy`, for reading and rewriting old-form URIs.
-- `upgrade_space_uris`, which rewrites the old-form space URIs stored in a record value, so the author can put the record back. The PDS doesn't rewrite record values itself.
+- `SPACE_URI_PREFIX`, `SpaceRef::parse_legacy`, `SpaceRecordUri::parse_legacy`, `is_legacy_space_uri` and `upgrade_legacy`, for reading and rewriting legacy-form URIs.
+- `upgrade_space_uris`, which rewrites the legacy-form space URIs stored in a record value, so the author can put the record back. The PDS doesn't rewrite record values itself.
 
 ## [0.4.3] - 2026-11-23
 
@@ -524,7 +529,8 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.14...HEAD
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.15...HEAD
+[0.10.15]: https://github.com/skydeval/umbrae/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/skydeval/umbrae/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/skydeval/umbrae/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/skydeval/umbrae/compare/v0.10.11...v0.10.12

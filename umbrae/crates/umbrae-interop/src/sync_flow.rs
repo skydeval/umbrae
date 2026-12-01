@@ -29,7 +29,7 @@ use umbrae_sync::{
 };
 
 const SKEY: &str = "3mbbbbbbbbbb5";
-const CREATED: &str = "2026-11-14T10:00:00.000Z";
+const CREATED: &str = "2025-01-14T10:00:00.000Z";
 const NOTIFY_BIND: &str = "0.0.0.0:2583";
 /// Served by the TLS front end, which proxies `/xrpc/` to [`NOTIFY_BIND`].
 const NOTIFY_ENDPOINT: &str = "https://client.interop.test";

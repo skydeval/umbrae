@@ -310,7 +310,7 @@ mod tests {
     const GROUP: &str = "3mbbbbbbbbbb2";
     const RKEY: &str = "3mbaaaaaaaaa2";
     const RKEY2: &str = "3mbaaaaaaaaa3";
-    const NOW: &str = "2026-11-26T10:00:00Z";
+    const NOW: &str = "2025-01-26T10:00:00Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())

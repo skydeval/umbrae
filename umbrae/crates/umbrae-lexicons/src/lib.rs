@@ -10,10 +10,10 @@
 //! | `tools.umbrae.group` | the group's name, written by the authority |
 //! | `tools.umbrae.repost` | a repost of a hidden post, in that post's space |
 //! | `tools.umbrae.bookmark` | a bookmark of a hidden post, in the author's only-me space |
-//! | `tools.umbrae.list` | a hidden list (block, mute or curate) |
+//! | `tools.umbrae.list` | a hidden list (mod, curate or reference) |
 //! | `tools.umbrae.listitem` | one account on a hidden list |
 //! | `tools.umbrae.exemption` | don't apply a label, labeler or list to one account |
-//! | `tools.umbrae.profile` | the hidden profile, for approved followers |
+//! | `tools.umbrae.profile` | the hidden profile, for the audiences it lists |
 //! | `tools.umbrae.follow` | a hidden follow |
 //! | `tools.umbrae.threadgate` | who may reply to a hidden post, and hidden replies |
 //! | `tools.umbrae.postgate` | detached and disabled quotes of a hidden post |
@@ -209,7 +209,7 @@ pub const BSKY_LIST: &str = "app.bsky.graph.list";
 pub const BSKY_BLOCK: &str = "app.bsky.graph.block";
 /// A hidden status: the native record, at `self` in the profile space.
 pub const BSKY_STATUS: &str = "app.bsky.actor.status";
-/// The one status value this version knows; readers show no other.
+/// The one status value readers show; they show no other.
 pub const STATUS_LIVE: &str = "app.bsky.actor.status#live";
 /// A hidden verification: the native record, by an audience space's
 /// authority.
@@ -693,7 +693,7 @@ mod tests {
         want.push(SPACE_LABEL);
         assert_eq!(cols, want);
         // The approval is a TID-keyed record naming a DID, and the rules
-        // carry the migration marker.
+        // carry the approvalsInSpace flag.
         let approval: Value = serde_json::from_str(get(PRIVATE_APPROVAL).unwrap()).unwrap();
         let am = &approval["defs"]["main"];
         assert_eq!(am["key"], "tid");

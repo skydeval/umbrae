@@ -1,9 +1,10 @@
 //! In-space labels (`com.atproto.label.record`) and `!takedown`, against a
 //! stand-in managing app.
 //!
-//! The harness stands in for the app (prism, or a PDS such as
-//! Aurora-Locus), under one DID in the mock PLC, managing one community and
-//! everyone spaces. It answers `checkAccess` as the design says:
+//! The harness stands in for the app (a serving app, or a PDS managing its
+//! own communities), under one DID in the mock PLC, managing one community
+//! and everyone spaces. It answers `checkAccess` as
+//! `docs/design/communities.md` says:
 //! - a community space: nothing unless the service auth names the space's
 //!   authority and `checkAccess` and the authority is a writer; then rule
 //!   4a, write only, for the community's named labeler with no `clientId`;
@@ -51,7 +52,7 @@ const APP_SERVICE: &str = "umbrae_app";
 const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const KEY: &str = "labels";
-const CREATED: &str = "2026-11-27T12:00:00.000Z";
+const CREATED: &str = "2025-01-27T12:00:00.000Z";
 const NOTHING: (bool, bool) = (false, false);
 const RW: MemberAccess = MemberAccess {
     read: true,
@@ -975,7 +976,7 @@ fn record_takedown(
     report.check(
         "labels: atproto-pds: known limit: an op replay from an older cursor still carries the taken-down post",
         if replayed {
-            Ok("carried, as recorded in the design's known limits".into())
+            Ok("carried, a known limit".into())
         } else {
             Err(format!("not carried (changed upstream?): {changes:?}"))
         },

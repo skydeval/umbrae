@@ -856,7 +856,7 @@ mod tests {
     const BOB: &str = "did:plc:bobbbbbbbbbbbbbbbbbbbbbb";
     const CAROL: &str = "did:plc:carolcccccccccccccccccccc";
     const DAN: &str = "did:plc:danddddddddddddddddddddd";
-    const NOW: &str = "2026-11-27T12:00:00.000Z";
+    const NOW: &str = "2025-01-27T12:00:00.000Z";
 
     /// Answers from fixed tables; anything listed in `unknown` is
     /// `Unknown`.
@@ -1155,7 +1155,7 @@ mod tests {
         };
         assert_eq!(read(BOB, &alices, &inputs, &ab), Blocked);
         assert_eq!(read(ALICE, &bobs, &inputs, &ab), Blocked);
-        // A third party sees nothing new: Alice's post as before, and Bob's
+        // A third party sees nothing new: Alice's post shown, and Bob's
         // reply gone as for any author who no longer passes, not a notice.
         assert_eq!(read(DAN, &alices, &inputs, &ab), Shown);
         assert_eq!(read(DAN, &bobs, &inputs, &ab), NotFound);
@@ -1560,24 +1560,24 @@ mod tests {
 
     #[test]
     fn sort_at_is_the_earlier_of_created_and_first_seen() {
-        // 2026-11-14T10:00:00Z
-        let seen: i64 = 1_794_650_400_000;
+        // 2025-01-14T10:00:00Z
+        let seen: i64 = 1_736_848_800_000;
         // Moved or backdated: its createdAt.
         assert_eq!(
-            sort_at("2026-11-04T10:00:00.000Z", seen),
+            sort_at("2025-01-04T10:00:00.000Z", seen),
             seen - 10 * 86_400_000
         );
         // Future-dated: its first sighting, so it doesn't jump to the top.
         assert_eq!(sort_at("2030-01-01T00:00:00Z", seen), seen);
         // Offsets and fractions are honored.
-        assert_eq!(sort_at("2026-11-14T15:29:59.250+05:30", seen), seen - 750);
-        assert_eq!(sort_at("2026-11-14T10:00:00.000000Z", seen), seen);
+        assert_eq!(sort_at("2025-01-14T15:29:59.250+05:30", seen), seen - 750);
+        assert_eq!(sort_at("2025-01-14T10:00:00.000000Z", seen), seen);
         // Unparseable: its first sighting.
-        for bad in ["", "yesterday", "2026-11-14", "2026-11-14T10:00:00"] {
+        for bad in ["", "yesterday", "2025-01-14", "2025-01-14T10:00:00"] {
             assert_eq!(sort_at(bad, seen), seen, "{bad:?}");
         }
         // Formatting, and the round trip.
-        assert_eq!(datetime_ms(seen), "2026-11-14T10:00:00.000Z");
+        assert_eq!(datetime_ms(seen), "2025-01-14T10:00:00.000Z");
         assert_eq!(datetime_ms(0), "1970-01-01T00:00:00.000Z");
         assert_eq!(datetime_ms(-1), "1969-12-31T23:59:59.999Z");
         assert_eq!(datetime_ms(951_782_400_123), "2000-02-29T00:00:00.123Z");
@@ -1917,8 +1917,8 @@ mod tests {
 
     #[test]
     fn read_by_the_apps_own_clock() {
-        // 2026-11-14T10:00:00Z
-        let seen: i64 = 1_794_650_400_000;
+        // 2025-01-14T10:00:00Z
+        let seen: i64 = 1_736_848_800_000;
         let min = 60_000;
         // No seenAt: unread.
         assert!(!is_read(Some(seen - 100 * min), seen - 100 * min, None));
@@ -1957,9 +1957,9 @@ mod tests {
         );
         assert_eq!(advance_seen(None, i64::MAX, seen), seen);
         // Parsing.
-        assert_eq!(parse_datetime_ms("2026-11-14T10:00:00.000Z"), Some(seen));
+        assert_eq!(parse_datetime_ms("2025-01-14T10:00:00.000Z"), Some(seen));
         assert_eq!(
-            parse_datetime_ms("2026-11-14T11:00:00.500+01:00"),
+            parse_datetime_ms("2025-01-14T11:00:00.500+01:00"),
             Some(seen + 500)
         );
         assert_eq!(parse_datetime_ms("yesterday"), None);

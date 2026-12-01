@@ -35,7 +35,7 @@ The avatar, banner and link icons are blobs referenced only from the profile spa
 
 A native `app.bsky.actor.status` at `self` in the owner's profile space, beside the profile. The PDS refuses any other key.
 - **Validation:** the owner's own; `status` and `createdAt` required; `durationMinutes`, when present, a positive integer. The `embed`, when present, is `app.bsky.embed.external` only, with an `https` link. The PDS takes any embed there, since the union is open, so that rule is Umbrae's. Its `thumb` is an image (png, jpeg or webp, at most 1 MB). Nothing in it names a hidden record.
-- **Who sees it:** exactly who sees the profile (`can_view_status`), so blocks, hidden blocks included, cut it either way. With no profile it shows to nobody. After `createdAt + durationMinutes` it isn't shown; without `durationMinutes` the reader applies its own limit. A status value the reader doesn't know shows nothing.
+- **Who sees it:** exactly who sees the profile (`can_view_status`), so blocks, hidden blocks included, cut it either way. With no profile it shows to nobody. After `createdAt + durationMinutes` it isn't shown; without `durationMinutes` the reader applies its own limit. A status value the reader doesn't recognise shows nothing.
 - **Reading:** `tools.umbrae.actor.getProfile` returns it in `status`. `getProfileBlob` serves its thumb only while it shows to that viewer (`can_view_status_blob`).
 - **Writes** follow the profile's "after every write" steps: a fresh delegation to each serving app, then `registerProfile` at each community app.
 

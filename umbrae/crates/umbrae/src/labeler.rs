@@ -112,7 +112,7 @@ pub fn check_labeler_policy(space: &SpaceRef, policy: &Policy) -> Result<(), Mis
     let p = match policy {
         Policy::Member(p) if space.skey() == SELF_RKEY => p,
         // A community's labeler may leave its readers to the community's
-        // app (prism, or a PDS managing its own communities), which reads
+        // app (a serving app, or a PDS managing its own communities), which reads
         // it with its own attested client and answers nothing for accounts.
         // See the module docs.
         Policy::Managed(m) if space.skey() == SELF_RKEY => {
@@ -641,8 +641,8 @@ mod tests {
     const LABELER: &str = "did:plc:labelerllllllllllllllll";
     const POST_A: &str = "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa5";
     const POST_B: &str = "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa6";
-    // 2026-11-14T10:00:00Z
-    const NOW_MS: i64 = 1_794_650_400_000;
+    // 2025-01-14T10:00:00Z
+    const NOW_MS: i64 = 1_736_848_800_000;
 
     fn label(uri: &str, val: &str, cts: &str) -> Label {
         Label {
@@ -662,21 +662,21 @@ mod tests {
     #[test]
     fn datetimes_to_instants() {
         assert_eq!(
-            parse_datetime_ns("2026-11-14T10:00:00Z"),
+            parse_datetime_ns("2025-01-14T10:00:00Z"),
             Some(i128::from(NOW_MS) * 1_000_000)
         );
         assert_eq!(parse_datetime_ns("1970-01-01T00:00:00.000Z"), Some(0));
         assert_eq!(
-            parse_datetime_ns("2026-11-14T15:30:00+05:30"),
-            parse_datetime_ns("2026-11-14T10:00:00.000000Z")
+            parse_datetime_ns("2025-01-14T15:30:00+05:30"),
+            parse_datetime_ns("2025-01-14T10:00:00.000000Z")
         );
         assert_eq!(
             parse_datetime_ns("1970-01-01T00:00:00.5Z"),
             Some(500_000_000)
         );
-        assert_eq!(parse_datetime_ns("2026-11-14"), None);
+        assert_eq!(parse_datetime_ns("2025-01-14"), None);
         // A label built without validation: no panic on a split character.
-        assert_eq!(parse_datetime_ns("2026-11-14T10:00:00+0é00"), None);
+        assert_eq!(parse_datetime_ns("2025-01-14T10:00:00+0é00"), None);
     }
 
     #[test]
@@ -748,7 +748,7 @@ mod tests {
             Signer::P256(p256::ecdsa::SigningKey::random(&mut OsRng)),
         ] {
             let key = didkey::parse_any(&signer.did_key()).unwrap();
-            let mut l = label(POST_A, "spam", "2026-11-14T09:00:00.000Z");
+            let mut l = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
             l.cid = Some(Cid::for_drisl(b"post"));
             l.sig = Some(sign_label(&l, &signer));
             assert!(verify_label(&l, &key));
@@ -770,7 +770,7 @@ mod tests {
 
     #[test]
     fn signing_bytes_match_the_reference_shape() {
-        let l = label(POST_A, "spam", "2026-11-14T09:00:00.000Z");
+        let l = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
         let decoded = drisl::decode(&label_signing_bytes(&l)).unwrap();
         let m = decoded.as_map().unwrap();
         let keys: Vec<_> = m.keys().map(String::as_str).collect();
@@ -783,17 +783,17 @@ mod tests {
 
     #[test]
     fn latest_record_wins() {
-        let applied = label(POST_A, "spam", "2026-11-14T08:00:00.000Z");
-        let mut negated = label(POST_A, "spam", "2026-11-14T09:00:00.000Z");
+        let applied = label(POST_A, "spam", "2025-01-14T08:00:00.000Z");
+        let mut negated = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
         negated.neg = true;
-        let reapplied = label(POST_A, "spam", "2026-11-14T09:30:00.000Z");
-        let other = label(POST_B, "rude", "2026-11-14T08:00:00.000Z");
-        let mut expired = label(POST_B, "spam", "2026-11-14T08:00:00.000Z");
-        expired.exp = Some("2026-11-14T09:59:59.999Z".into());
-        let mut live = label(POST_B, "nudity", "2026-11-14T08:00:00.000Z");
-        live.exp = Some("2026-11-14T11:00:00+01:00".into()); // 10:00Z: expired exactly now
-        let mut later = label(POST_B, "graphic-media", "2026-11-14T08:00:00.000Z");
-        later.exp = Some("2026-11-14T10:00:00.001Z".into());
+        let reapplied = label(POST_A, "spam", "2025-01-14T09:30:00.000Z");
+        let other = label(POST_B, "rude", "2025-01-14T08:00:00.000Z");
+        let mut expired = label(POST_B, "spam", "2025-01-14T08:00:00.000Z");
+        expired.exp = Some("2025-01-14T09:59:59.999Z".into());
+        let mut live = label(POST_B, "nudity", "2025-01-14T08:00:00.000Z");
+        live.exp = Some("2025-01-14T11:00:00+01:00".into()); // 10:00Z: expired exactly now
+        let mut later = label(POST_B, "graphic-media", "2025-01-14T08:00:00.000Z");
+        later.exp = Some("2025-01-14T10:00:00.001Z".into());
 
         // Negated and not re-applied.
         let current = current_labels(
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn same_cts_breaks_ties_by_record_key() {
-        let applied = label(POST_A, "spam", "2026-11-14T08:00:00.000Z");
+        let applied = label(POST_A, "spam", "2025-01-14T08:00:00.000Z");
         let mut negated = applied.clone();
         negated.neg = true;
         assert!(current_labels(
@@ -849,11 +849,11 @@ mod tests {
 
     #[test]
     fn cid_scoped_labels_are_separate() {
-        let whole = label(POST_A, "spam", "2026-11-14T08:00:00.000Z");
+        let whole = label(POST_A, "spam", "2025-01-14T08:00:00.000Z");
         let mut version = whole.clone();
         version.cid = Some(Cid::for_drisl(b"v1"));
         version.neg = true;
-        version.cts = "2026-11-14T09:00:00.000Z".into();
+        version.cts = "2025-01-14T09:00:00.000Z".into();
         assert_eq!(
             current_labels(
                 [("3mbaaaaaaaaa2", &whole), ("3mbaaaaaaaaa3", &version)],
@@ -892,8 +892,8 @@ mod tests {
         let post = space
             .record(ALICE, umbrae_lexicons::POST, "3mbaaaaaaaaa2")
             .unwrap();
-        let on_post = label(&post.to_string(), "spam", "2026-11-14T08:00:00.000Z");
-        let on_public = label(POST_A, "spam", "2026-11-14T08:00:00.000Z");
+        let on_post = label(&post.to_string(), "spam", "2025-01-14T08:00:00.000Z");
+        let on_public = label(POST_A, "spam", "2025-01-14T08:00:00.000Z");
         let c = Everyone;
         let none = Audiences::default();
 
@@ -935,7 +935,7 @@ mod tests {
         let like = space
             .record(BOB, umbrae_lexicons::LIKE, "3mbaaaaaaaaa3")
             .unwrap();
-        let on_like = label(&like.to_string(), "spam", "2026-11-14T08:00:00.000Z");
+        let on_like = label(&like.to_string(), "spam", "2025-01-14T08:00:00.000Z");
         assert!(!can_view_label(
             Some(BOB),
             &on_like,
@@ -989,8 +989,8 @@ mod tests {
         let repost = space
             .record(BOB, umbrae_lexicons::REPOST, "3mbaaaaaaaaa4")
             .unwrap();
-        let on_post = label(&post.to_string(), "spam", "2026-11-14T08:00:00.000Z");
-        let on_repost = label(&repost.to_string(), "spam", "2026-11-14T08:00:00.000Z");
+        let on_post = label(&post.to_string(), "spam", "2025-01-14T08:00:00.000Z");
+        let on_repost = label(&repost.to_string(), "spam", "2025-01-14T08:00:00.000Z");
         let c = Everyone;
         let none = Audiences::default();
         let sees = |viewer: Option<&str>, s: Option<&SpaceState>, ctx: &Blocks| {
@@ -1135,7 +1135,7 @@ mod tests {
             .space
             .record(BOB, umbrae_lexicons::REPOST, "3mbaaaaaaaaa4")
             .unwrap();
-        let on_repost = label(&repost.to_string(), "spam", "2026-11-14T08:00:00.000Z");
+        let on_repost = label(&repost.to_string(), "spam", "2025-01-14T08:00:00.000Z");
         let none = Audiences::default();
         let open = Blocks(&[]);
         let sees = |v: &str, subject_space: &SpaceState| {
@@ -1161,7 +1161,7 @@ mod tests {
             id: id.into(),
             name: None,
             members: members.iter().map(|m| m.to_string()).collect(),
-            created_at: "2026-11-14T08:00:00.000Z".into(),
+            created_at: "2025-01-14T08:00:00.000Z".into(),
         }
     }
 
@@ -1176,7 +1176,7 @@ mod tests {
         let mut on_account = label(
             "did:plc:carolcccccccccccccccccccc",
             "spam",
-            "2026-11-14T08:00:00.000Z",
+            "2025-01-14T08:00:00.000Z",
         );
         on_account.audience = Some(AUD.into());
         assert!(can_view_label(Some(MOD), &on_account, None, &audiences, &c));
@@ -1225,7 +1225,7 @@ mod tests {
         let post = space
             .record(ALICE, umbrae_lexicons::POST, "3mbaaaaaaaaa2")
             .unwrap();
-        let mut on_post = label(&post.to_string(), "spam", "2026-11-14T08:00:00.000Z");
+        let mut on_post = label(&post.to_string(), "spam", "2025-01-14T08:00:00.000Z");
         on_post.audience = Some(AUD.into());
         let both = Audiences::from_records(LABELER, [&audience(AUD, &[MOD, BOB])]);
         assert!(can_view_label(Some(BOB), &on_post, Some(&state), &both, &c));
@@ -1254,8 +1254,8 @@ mod tests {
         const AUD: &str = "3mbaaaaaaaab2";
         let c = Everyone;
         let audiences = Audiences::from_records(LABELER, [&audience(AUD, &[MOD])]);
-        let open = label(POST_A, "spam", "2026-11-14T08:00:00.000Z");
-        let mut restricted = label(POST_A, "spam", "2026-11-14T09:00:00.000Z");
+        let open = label(POST_A, "spam", "2025-01-14T08:00:00.000Z");
+        let mut restricted = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
         restricted.audience = Some(AUD.into());
         // A later restricted record replaces the open one: only MOD sees it.
         let now = current_labels(
@@ -1267,7 +1267,7 @@ mod tests {
         assert!(!can_view_label(Some(BOB), now[0], None, &audiences, &c));
         // A later open record replaces the restricted one, for everyone.
         let mut reopened = open.clone();
-        reopened.cts = "2026-11-14T09:30:00.000Z".into();
+        reopened.cts = "2025-01-14T09:30:00.000Z".into();
         let now = current_labels(
             [
                 ("3mbaaaaaaaaa2", &open),
@@ -1284,10 +1284,10 @@ mod tests {
     fn the_audience_is_signed_when_set() {
         let signer = Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng));
         let key = didkey::parse_any(&signer.did_key()).unwrap();
-        let plain = label(POST_A, "spam", "2026-11-14T09:00:00.000Z");
+        let plain = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
         let mut restricted = plain.clone();
         restricted.audience = Some("3mbaaaaaaaab2".into());
-        // Without an audience, the bytes are as before.
+        // Without an audience, the signing bytes have no audience field.
         let m = drisl::decode(&label_signing_bytes(&plain)).unwrap();
         assert!(!m.as_map().unwrap().contains_key("audience"));
         restricted.sig = Some(sign_label(&restricted, &signer));
@@ -1401,7 +1401,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let late = in_space(
@@ -1409,7 +1409,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &p,
                 "spam",
-                "2026-11-14T09:00:00Z",
+                "2025-01-14T09:00:00Z",
                 &[],
             );
             let theirs = in_space(
@@ -1417,7 +1417,7 @@ mod tests {
                 "3mbaaaaaaal24",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let expired = in_space(
@@ -1425,15 +1425,15 @@ mod tests {
                 "3mbaaaaaaal25",
                 &q,
                 "rude",
-                "2026-11-14T08:00:00Z",
-                &[("exp", Value::Text("2026-11-14T10:00:00Z".into()))],
+                "2025-01-14T08:00:00Z",
+                &[("exp", Value::Text("2025-01-14T10:00:00Z".into()))],
             );
             let negated = in_space(
                 LABELER,
                 "3mbaaaaaaal26",
                 &p,
                 "spam",
-                "2026-11-14T09:30:00Z",
+                "2025-01-14T09:30:00Z",
                 &[("neg", Value::Bool(true))],
             );
             let all = [
@@ -1454,7 +1454,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &p,
                 "spam",
-                "2026-11-14T09:00:00Z",
+                "2025-01-14T09:00:00Z",
                 &[],
             );
             let pair = [tie, late.clone()];
@@ -1489,7 +1489,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let bobs = in_space(
@@ -1497,7 +1497,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(can_view_space_label(
@@ -1529,7 +1529,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &ep,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let carols = in_space(
@@ -1537,7 +1537,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &ep,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let only_lab = trusted(&[LABELER]);
@@ -1563,7 +1563,7 @@ mod tests {
                 "3mbaaaaaaal24",
                 &ep,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1592,7 +1592,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &gp,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1629,7 +1629,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &fp,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1649,7 +1649,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &mp,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1668,7 +1668,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &pp,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1685,7 +1685,7 @@ mod tests {
                 "3mbaaaaaaal25",
                 &ep,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let mut e = everyone();
@@ -1715,7 +1715,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             // Members see it, an outsider doesn't, nor anyone signed out.
@@ -1767,7 +1767,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &rp,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(!can_view_space_label(
@@ -1831,7 +1831,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &reply,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let by_member = in_space(
@@ -1839,7 +1839,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &carols,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let negated = in_space(
@@ -1847,7 +1847,7 @@ mod tests {
                 "3mbaaaaaaal24",
                 &root,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[("neg", Value::Bool(true))],
             );
             let all = [down.clone(), by_member, negated];
@@ -1875,7 +1875,7 @@ mod tests {
                 "3mbaaaaaaal25",
                 &there,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             apply_takedowns(&mut g, [(&down.0, &stray)]);
@@ -1893,7 +1893,7 @@ mod tests {
                     "3mbaaaaaaal22",
                     &a1,
                     TAKEDOWN,
-                    "2026-11-14T08:00:00Z",
+                    "2025-01-14T08:00:00Z",
                     &[],
                 ),
                 in_space(
@@ -1901,7 +1901,7 @@ mod tests {
                     "3mbaaaaaaal23",
                     &a2,
                     TAKEDOWN,
-                    "2026-11-14T08:00:00Z",
+                    "2025-01-14T08:00:00Z",
                     &[],
                 ),
                 in_space(
@@ -1909,7 +1909,7 @@ mod tests {
                     "3mbaaaaaaal24",
                     &a3,
                     TAKEDOWN,
-                    "2026-11-14T08:00:00Z",
+                    "2025-01-14T08:00:00Z",
                     &[],
                 ),
             ];
@@ -1927,7 +1927,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &ep,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             )];
             apply_takedowns(&mut e, current_space_labels(refs(&el), NOW_MS));
@@ -1948,7 +1948,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &mp,
                 TAKEDOWN,
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             )];
             apply_takedowns(&mut me, current_space_labels(refs(&ml), NOW_MS));
@@ -1970,7 +1970,7 @@ mod tests {
                     "3mbaaaaaaal22",
                     &a1,
                     TAKEDOWN,
-                    "2026-11-14T08:00:00Z",
+                    "2025-01-14T08:00:00Z",
                     &[],
                 ),
                 in_space(
@@ -1978,7 +1978,7 @@ mod tests {
                     "3mbaaaaaaal23",
                     &a2,
                     "spam",
-                    "2026-11-14T08:00:00Z",
+                    "2025-01-14T08:00:00Z",
                     &[],
                 ),
             ];
@@ -2001,7 +2001,7 @@ mod tests {
                 "3mbaaaaaaal22",
                 &ep,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             assert!(can_view_space_label(
@@ -2028,14 +2028,14 @@ mod tests {
         fn both_homes_merge_to_one() {
             let cm = community();
             let p = post_in(&cm, ALICE, "3mbaaaaaaaaa2");
-            let mut old = label(&p.to_string(), "spam", "2026-11-14T08:00:00.000Z");
+            let mut old = label(&p.to_string(), "spam", "2025-01-14T08:00:00.000Z");
             old.src = LABELER.into();
             let moved = in_space(
                 LABELER,
                 "3mbaaaaaaal22",
                 &p,
                 "spam",
-                "2026-11-14T08:00:00Z",
+                "2025-01-14T08:00:00Z",
                 &[],
             );
             let other = in_space(
@@ -2043,7 +2043,7 @@ mod tests {
                 "3mbaaaaaaal23",
                 &p,
                 "rude",
-                "2026-11-14T07:00:00Z",
+                "2025-01-14T07:00:00Z",
                 &[],
             );
             let ignored = in_space(
@@ -2051,7 +2051,7 @@ mod tests {
                 "3mbaaaaaaal24",
                 &p,
                 "nudity",
-                "2026-11-14T07:00:00Z",
+                "2025-01-14T07:00:00Z",
                 &[("neg", Value::Bool(true))],
             );
             let merged = merge_label_homes(
@@ -2067,7 +2067,7 @@ mod tests {
             assert!(spam.sig.is_none() && spam.src == LABELER);
             // A later labeler-space record of the same label wins.
             let mut newer = old.clone();
-            newer.cts = "2026-11-14T09:00:00.000Z".into();
+            newer.cts = "2025-01-14T09:00:00.000Z".into();
             let merged = merge_label_homes([&newer], [(&moved.0, &moved.1)]);
             assert_eq!(merged, [newer.clone()]);
             // Another labeler's label of the same value stays separate.
@@ -2103,9 +2103,9 @@ mod tests {
             label_key: Some(new.did_key()),
             previous_label_keys: vec![umbrae_lexicons::RetiredKey {
                 key: old.did_key(),
-                retired_at: "2026-11-14T09:00:00.000Z".into(),
+                retired_at: "2025-01-14T09:00:00.000Z".into(),
             }],
-            created_at: "2026-11-14T08:00:00.000Z".into(),
+            created_at: "2025-01-14T08:00:00.000Z".into(),
         };
         let keys = LabelKeys::from_policies(&policies);
         let signed = |cts: &str, by: &Signer| {
@@ -2115,39 +2115,39 @@ mod tests {
         };
         // The current key verifies any label.
         assert!(verify_label_with(
-            &signed("2026-11-14T08:00:00.000Z", &new),
+            &signed("2025-01-14T08:00:00.000Z", &new),
             &keys
         ));
         assert!(verify_label_with(
-            &signed("2026-11-14T10:00:00.000Z", &new),
+            &signed("2025-01-14T10:00:00.000Z", &new),
             &keys
         ));
         // The retired key only before it was retired.
         assert!(verify_label_with(
-            &signed("2026-11-14T08:59:59.999Z", &old),
+            &signed("2025-01-14T08:59:59.999Z", &old),
             &keys
         ));
         assert!(!verify_label_with(
-            &signed("2026-11-14T09:00:00.000Z", &old),
+            &signed("2025-01-14T09:00:00.000Z", &old),
             &keys
         ));
         assert!(!verify_label_with(
-            &signed("2026-11-14T10:00:00.000Z", &old),
+            &signed("2025-01-14T10:00:00.000Z", &old),
             &keys
         ));
         // Neither key: no.
         let other = Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng));
         assert!(!verify_label_with(
-            &signed("2026-11-14T08:00:00.000Z", &other),
+            &signed("2025-01-14T08:00:00.000Z", &other),
             &keys
         ));
         assert!(!verify_label_with(
-            &signed("2026-11-14T08:00:00.000Z", &new),
+            &signed("2025-01-14T08:00:00.000Z", &new),
             &LabelKeys::default()
         ));
         assert!(LabelKeys::default().is_empty());
         assert!(verify_label_with(
-            &signed("2026-11-14T08:00:00.000Z", &other),
+            &signed("2025-01-14T08:00:00.000Z", &other),
             &LabelKeys::single(didkey::parse_any(&other.did_key()).unwrap())
         ));
     }

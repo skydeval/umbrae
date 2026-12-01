@@ -7,8 +7,8 @@
 //! - **Matching** is by the list's URI; a subscription's CID is ignored,
 //!   because every edit to the list changes it.
 //! - **Legacy `block` and `mute` lists** apply their default to their owner,
-//!   and to a member of their list space, without a subscription, as
-//!   before. A subscription, once written, rules.
+//!   and to a member of their list space, without a subscription. A
+//!   subscription, once written, rules.
 //!
 //! - **A public `app.bsky.graph.list`** may be subscribed to the same way;
 //!   [`public_list_action`] resolves it from the purpose the client reads
@@ -170,7 +170,7 @@ mod tests {
     const CAROL: &str = "did:plc:carolcccccccccccccccccccc";
     const SKEY: &str = "3mbbbbbbbbbb2";
     const RKEY: &str = "3mbaaaaaaaaa2";
-    const NOW: &str = "2026-11-28T10:00:00Z";
+    const NOW: &str = "2025-01-28T10:00:00Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())
@@ -496,8 +496,8 @@ mod tests {
             // list_space_member means nothing outside a list space.
             assert_eq!(list_action(BOB, &uri, &l, [], true), None);
 
-            // A shared legacy list: a member applies the default, as under
-            // 0.9.1; a non-member nothing; a member's subscription rules.
+            // A shared legacy list: a member applies the default; a
+            // non-member nothing; a member's subscription rules.
             let (suri, sl) = shared_list(purpose);
             assert_eq!(list_action(BOB, &suri, &sl, [], true), Some(default));
             assert_eq!(list_action(CAROL, &suri, &sl, [], false), None);

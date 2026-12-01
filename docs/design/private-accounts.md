@@ -8,7 +8,7 @@ Turning on "private account" makes the whole account permissioned, old posts inc
 - **"Followers" means approved followers:** people request and the owner approves. A plain public follow grants nothing.
 - **Reversible:** turning it off moves everything back to public.
 
-There's no Umbrae service. The records live in the owner's PDS, and a serving app (prism, or a PDS such as Aurora-Locus) is the private space's only reader.
+There's no Umbrae service. The records live in the owner's PDS, and a serving app (a separate service, or the PDS itself) is the private space's only reader.
 
 ## The private space
 
@@ -85,7 +85,7 @@ The app answers each input through `PrivateInputs`:
 
 - **Approving** a request creates an approval; **removing** a follower deletes their approvals; **refusing** dismisses the request. Several approvals of one account are harmless: it stays approved until the last goes.
 - **`approved_followers(space, records)`** gives the set: the subjects of the owner's valid approvals. Others' approvals, invalid ones and records of any other space count for nothing.
-- **Written like the rules,** with `validate` unset (or `false`). A PDS that doesn't know the lexicon refuses `validate: true`.
+- **Written like the rules,** with `validate` unset (or `false`). A PDS that doesn't recognise the lexicon refuses `validate: true`.
 - **Live without the owner:** the app syncs the private space with its own attestation and holds a notification registration, renewing both itself. An approval or a removal reaches it at the next notification, whether or not the owner is online. Notifications are best-effort; the app resyncs when it renews, before 10 minutes, so a lost one delays a change by at most that. No followers-space grant or delegation is involved.
 - **Private:** only the owner and the app read them, and the read surface never serves them, so approved followers don't see each other.
 - A blocked, list-blocked or inactive account sees nothing whatever its approvals say, since blocks are checked first. Clients needn't delete approvals on a block.
@@ -103,15 +103,15 @@ A follower can't delete the owner's approval, so it unfollows at the app: `tools
 - **The other rules are untouched.** An account the owner also admits by `#following`, `#mutuals` or `#list` still sees the posts after unfollowing (`allowed`, `following` false). Otherwise its replies, likes and reposts in the space hide, as on a removal; the client says so first. If the client also wrote a public or hidden follow of the account, "Unfollow" deletes it too.
 - **Blocks:** a publicly blocked account may unfollow, though it can't request. A hidden-blocked account's unfollow is recorded like anyone's and answered `blocked`; its departure is listed to the owner. It can't request either (`BlockedByActor`).
 
-### Accounts made private before approvals
+### Rules without `approvalsInSpace`
 
-Under 0.8.1, `#approvedFollowers` read the owner's followers space. The rules' `approvalsInSpace` marks the change:
-- **The serving app upgrades first.** A client copies and switches to approvals only once its serving app reads them. An old app reads the followers space, so a removal made only in approvals would leave the follower admitted there.
-- **Without the marker,** the app may also count followers-space members it holds from a sync less than 24 hours old, except an account with an unfollow on record, unless one of its approvals counts. The owner's client runs the copy once at its next start. It re-authorizes first, since the old grant lacks the approval collection.
+The rules' `approvalsInSpace` says whether `#approvedFollowers` is the approvals only, or may also count the owner's followers space:
+- **The serving app reads approvals first.** A client copies and switches to approvals only once its serving app reads them. An app that doesn't read approvals reads the followers space, so a removal made only in approvals would leave the follower admitted there.
+- **Without the marker,** the app may also count followers-space members it holds from a sync less than 24 hours old, except an account with an unfollow on record, unless one of its approvals counts. The owner's client runs the copy once at its next start. It re-authorizes first if its grant lacks the approval collection.
 - **The copy:** it reads `listRequests` first and skips every account in its requests or departures (a dismissed request stays listed until it's withdrawn or approved). For each other member of the followers space with no approval, create one; then rewrite the rules with `approvalsInSpace: true` in the same `applyWrites` as the last batch (at most 199 approvals beside it). Interrupted, it runs again safely. Finished, it never runs again, so a follower removed later isn't approved again from the followers space, which the copy leaves as it is.
-- **With the marker** (`Rules::approvals_in_space`), approved followers are the approvals only. Accounts going private now write it in their first rules record. Absent and `false` read the same; anything else refuses the record, which then shows the account to the owner alone.
+- **With the marker** (`Rules::approvals_in_space`), approved followers are the approvals only. A client making an account private writes it in the first rules record. Absent and `false` read the same; anything else refuses the record, which then shows the account to the owner alone.
 
-The followers space stays for the hidden profile's `#followersAudience` and the followers audience of hidden posts. It's a separate list from the approvals now.
+The followers space stays for the hidden profile's `#followersAudience` and the followers audience of hidden posts. It's a separate list from the approvals.
 
 ## Interactions
 
@@ -165,7 +165,7 @@ Notes on the move:
 
 ### Native move
 
-A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for the authenticated account, doing the move server-side by the same rules and without the rate limits. Clients try it first and fall back to batches on `MethodNotImplemented`. Aurora-Locus is expected to serve it.
+A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for the authenticated account, doing the move server-side by the same rules and without the rate limits. Clients try it first and fall back to batches on `MethodNotImplemented`.
 
 ## The serving app
 
@@ -335,8 +335,8 @@ The private space isn't a `tools.umbrae.space`, so the rules for spaces in gener
 - Copies public services already hold aren't recalled: AppView caches, image and video CDNs, firehose consumers and archives.
 - Until a post moves, signed-in viewers elsewhere can still see it.
 - After going public, in-boundary interactions still show only under the rules, so the public thread is thinner than the owner's view of it.
-- A follower removed from an account not yet migrated to approvals may keep access for up to 24 hours, while the app still counts its held copy of the followers space.
-- An older client that rewrites the rules may drop `approvalsInSpace`. Keep every client up to date.
+- A follower removed from an account whose rules lack `approvalsInSpace` may keep access for up to 24 hours, while the app counts its held copy of the followers space.
+- A client that doesn't recognise `approvalsInSpace` may drop it when it rewrites the rules.
 - Unfollows live at the serving app. If it goes away before the owner's client deletes the departures, a stale approval left behind counts again at the next app. The client deletes departures whenever it reads requests, so the window is short.
 - A public account's repost or reply inside a private space reaches no timeline, since only private accounts here feed. Neither do an account's interactions kept in other spaces once it goes public.
 - If the serving app loses its first sightings, a future-dated record moves down to its new sighting.

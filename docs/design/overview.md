@@ -54,8 +54,8 @@ Space URIs follow the spaces spec:
 | A record in a space | `at:space/{spaceDid}/{spaceType}/{skey}/{authorDid}/{collection}/{rkey}` |
 
 - **Strict parsing:** only these two lengths, a lowercase `at:space/` prefix, DIDs (never handles) in both DID slots, and no query, fragment, empty segment or trailing slash.
-- **The old form:** `at://{spaceDid}/space/...` is no longer a space URI, and parsing refuses it. The leak checks still treat it as one, since it still names hidden data.
-- **Migration:** the PDS doesn't rewrite URIs stored inside record values, so records written before the change are dropped by validation until their authors rewrite them. `upgrade_space_uris` rewrites a record value in place, and the author puts it back at the same key.
+- **The legacy form:** `at://{spaceDid}/space/...` is not a valid space URI, and parsing refuses it. The leak checks treat it as one, since it names hidden data.
+- **Migration:** the PDS doesn't rewrite URIs stored inside record values, so records that hold the legacy form are dropped by validation until their authors rewrite them. `upgrade_space_uris` rewrites a record value in place, and the author puts it back at the same key.
 
 ## Hidden URIs never go public
 

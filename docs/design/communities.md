@@ -39,8 +39,8 @@ The authority's own reads, writes, `getRecord` and `getBlob` never ask the app, 
 
 **Rule 4a**, the community's labeler:
 - **Writes:** the PDS asks about a labeler's label write with `repo` = the labeler and no `clientId`. Answered write, the labeler enters the writer set, and the app syncs its label, the writer's own client too. `checkAccess` carries no collection, so the labeler may write any collection, but readers count only its `com.atproto.label.record`s ([Private labelers](labelers.md#whose-labels-count)).
-- **Reads:** the labeler's own credential request is asked about the same way and refused, because the answer has `read: false`. It reads posts through the app, as before.
-- **The 0.8.0 rules hold:** the app is still the only reader; members still write only into their own space; Umbrae records count only from the authority.
+- **Reads:** the labeler's own credential request is asked about the same way and refused, because the answer has `read: false`. It reads posts through the app, like anyone else.
+- **The other rules hold:** the app is the only reader; members write only into their own space; Umbrae records count only from the authority.
 - **What it reveals:** to the writer's PDS, that this DID is the community's labeler, which `getCommunity` already shows to members; to the writer, the labeler in `listWriters` and every unrestricted label on their own posts there.
 - **`removeWriter`:** the writer can push the labeler out of the writer set. The app keeps its last-synced labels, the community's `!takedown` included, until it syncs their deletion. The labeler's next write there brings it back.
 - **Who reads these labels:** only the app and the author. A managing app that is a PDS gets them by syncing the spaces it already syncs.
@@ -148,7 +148,7 @@ A community's app serves `tools.umbrae.community.*` at the service its ref's `ap
 - **Roles:** `reader` or `writer`; moderators are named in the app.
 - **`registerSpace`** takes no other input. It answers `SpaceNotFound` if the space doesn't exist or fails `check_community_policy`, and is rate-limited per caller.
 - **Common errors:** `CommunityNotFound`, `NotAllowed`, `NotAdmitted`.
-- **Finding a listed community:** the app shows it on `getCommunity` to anyone it admits, and invite links carry the ref. A directory query is left for later.
+- **Finding a listed community:** the app shows it on `getCommunity` to anyone it admits, and invite links carry the ref.
 - **Same calls everywhere:** a serving app and a PDS that manages its own communities answer the same methods, so clients don't depend on which one runs the community.
 
 ## One profile, many audiences
@@ -172,7 +172,7 @@ An account has **one** hidden profile, so an edit reaches every audience at once
   - an empty list shows the profile to the owner alone, and deleting the record turns it off;
   - turning an audience off is an edit to the list;
   - blocks cut either way;
-  - an audience type a reader doesn't know grants nothing, and a client editing the record writes such entries back unchanged;
+  - an audience type a reader doesn't recognise grants nothing, and a client editing the record writes such entries back unchanged;
   - **a sound profile space:** its policy must pass `check_policy` (members published, not public) and its published member list must be empty. Otherwise the profile shows to nobody, the owner included, so the owner's client notices and repairs it. Members, seen or not, could read the list and get past it.
 
 A profile never lives in only-me: only-me holds the owner's bookmarks, hidden follows, lists, exemptions and notification choices, a credential reads the whole space, and the owner delegates it only to its own serving app, never to a community app.
@@ -228,11 +228,11 @@ Moderators get the profile, its blobs and the audiences it's shown to. They're n
 
 ### Moving from copies
 
-0.7.0 to 0.7.2 kept one copy per audience. Those copies drifted apart, because an edit reached only the copy being edited. They're now legacy.
+A legacy profile is one copy per audience, at `self` in each audience space.
 
 - **Readers:**
   - Once the owner **has, or has deleted, a profile space**, ignore every copy, whether or not the record exists. A deleted space leaves a tombstone (`authorizeSpaceSync` answers `SpaceDeleted`), so deleting it doesn't bring copies back.
-  - Before that, fall back to `profile_for_viewer` over the copies in the owner's followers, group and everyone spaces. A community copy from 0.7 is never shown.
+  - Before that, fall back to `profile_for_viewer` over the copies in the owner's followers, group and everyone spaces. A copy in a community space is never shown.
 - **Clients:** migration never shows anyone something they couldn't see before.
   1. Take the newest copy's content (by `updatedAt`, else `createdAt`).
   2. List only the audiences whose copy has the same content: every field equal except `createdAt` and `updatedAt`. Carry nothing over from a copy with different content, blobs included.
@@ -274,7 +274,7 @@ A community's own takedown lives in two places:
 1. **At the managing app** (primary): the operator or moderators take content down in the app's admin. It works whatever the writer does.
 2. **In the writer's space:** the named labeler's `!takedown`, which the app honors as the community's (`apply_takedowns`), and keeps applying after a `removeWriter`.
 
-The writer's own `!takedown` in their space works like deleting. Another writer's `!takedown` there is ignored. Moderators and the labeler service also take content down at the app, as before.
+The writer's own `!takedown` in their space works like deleting. Another writer's `!takedown` there is ignored. Moderators and the labeler service also take content down at the app.
 
 ## Known limits
 

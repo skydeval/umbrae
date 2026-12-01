@@ -18,7 +18,7 @@
 //! managing app, `private_flow` a private account against a stand-in
 //! serving app, and `label_space_flow` in-space labels and takedowns.
 //!
-//! Run by `scripts/interop.sh` on the build machine; never against a public
+//! Run by `scripts/interop.sh`, which needs Docker; never against a public
 //! service.
 
 mod community_flow;

@@ -12,7 +12,7 @@
 //!
 //! What the caller keeps doing:
 //! - **A daily full fetch.** Op replay never learns of a record a host has
-//!   taken down, and atproto-pds still returns its value in the op log. At
+//!   taken down, and a host may return its value in the op log. At
 //!   least once a day, drop each repo's cursor before [`sync_space`], so
 //!   every repo is fetched with `getRepo`.
 //! - **Accounts that move.** On an `#identity` event whose `#atproto_pds`
@@ -205,7 +205,7 @@ pub const MISSING_AFTER_MOVE: i64 = 72 * 3600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MissingSpace {
-    /// Keep it as before, and retry.
+    /// Keep it unchanged, and retry.
     Keep,
     /// Stop serving it now, keep its copy, and retry: it may answer again.
     Unserved,
@@ -302,8 +302,7 @@ pub async fn list_writers<T: Transport, D2: Directory>(
         }
         for e in repos {
             let kind = e["$type"].as_str();
-            // The union is open: skip entries of a kind this version doesn't
-            // know, as the reference syncer does.
+            // The union is open: skip entries of a kind not listed here.
             if !matches!(kind, Some(REPO_WRITE | REPO_REMOVED)) {
                 continue;
             }
@@ -331,8 +330,8 @@ pub async fn list_writers<T: Transport, D2: Directory>(
                 }
             }
         }
-        // Follow any new cursor on a non-empty page, as the reference syncer
-        // does: stopping early would read held writers as removed. Paging
+        // Follow any new cursor on a non-empty page: stopping early would
+        // read held writers as removed. Paging
         // is bounded by `MAX_PAGES` and `MAX_LIST_ENTRIES`.
         match j["cursor"].as_str() {
             Some(c) if !repos.is_empty() && page.as_deref() != Some(c) => page = Some(c.to_owned()),
@@ -974,7 +973,7 @@ mod tests {
 
         /// A post's JSON, DRISL bytes and CID.
         pub fn post(text: &str) -> (Value, Vec<u8>, Cid) {
-            let v = json!({ "$type": POST, "text": text, "createdAt": "2026-11-14T10:00:00Z" });
+            let v = json!({ "$type": POST, "text": text, "createdAt": "2025-01-14T10:00:00Z" });
             let bytes = drisl::encode(&D::Map(json::to_map(&v).unwrap())).unwrap();
             let cid = Cid::for_drisl(&bytes);
             (v, bytes, cid)
@@ -1396,7 +1395,7 @@ mod tests {
         let (_, zb, z) = post("z");
         let (_, _, y) = post("y");
         let mut host = Host::new(R2, vec![(zb.clone(), z)]);
-        let huge = json!({ "$type": POST, "text": "x".repeat(MAX_LOG_BYTES), "createdAt": "2026-11-14T10:00:00Z" });
+        let huge = json!({ "$type": POST, "text": "x".repeat(MAX_LOG_BYTES), "createdAt": "2025-01-14T10:00:00Z" });
         host.ops = json!([op_entry(R2, Some(y), Some(z), Some(huge))]);
         let cursor = holding(R1, &[(zb, z)]).repos[REPO].clone();
         assert_eq!(
@@ -1677,7 +1676,7 @@ mod tests {
             missing_space(&err("SpaceDeleted"), false, 0, 0),
             MissingSpace::Drop
         );
-        // Not found without a move: kept, as before.
+        // Not found without a move: kept.
         assert_eq!(
             missing_space(&err("SpaceNotFound"), false, 0, 100 * h),
             MissingSpace::Keep

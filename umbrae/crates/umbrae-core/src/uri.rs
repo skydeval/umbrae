@@ -1,4 +1,4 @@
-//! Space addressing (spec: "Addressing", proposal 0016 as merged 2026-11-25).
+//! Space addressing (spec: "Addressing", proposal 0016).
 //!
 //! ```text
 //! Space:  at:space/{spaceDid}/{spaceType}/{skey}
@@ -13,13 +13,13 @@
 //! - no query, no fragment, no trailing slash, no empty segment;
 //! - the authority and the author are DIDs, never handles.
 //!
-//! The old `at://{spaceDid}/space/...` form is not a space URI any more
+//! The legacy `at://{spaceDid}/space/...` form is not a valid space URI
 //! ("There is no `at://` form of a space URI"). [`SpaceRef::parse`] refuses
-//! it with [`UriError::LegacyForm`]. Records written before the change can be
-//! read with [`SpaceRef::parse_legacy`] / [`SpaceRecordUri::parse_legacy`]
-//! and rewritten with [`upgrade_legacy`]. The leak guards
-//! ([`is_space_uri`], [`contains_space_uri`]) still treat the old form as a
-//! space URI, because it still names hidden data.
+//! it with [`UriError::LegacyForm`]. Records that hold that form can be read
+//! with [`SpaceRef::parse_legacy`] / [`SpaceRecordUri::parse_legacy`] and
+//! rewritten with [`upgrade_legacy`]. The leak guards ([`is_space_uri`],
+//! [`contains_space_uri`]) treat that form as a space URI too, because it
+//! names hidden data.
 
 use std::fmt;
 
@@ -53,7 +53,7 @@ pub struct SpaceRecordUri {
 pub enum UriError {
     /// Doesn't start with `at:space/`.
     NotSpaceUri,
-    /// The old `at://{did}/space/...` form, no longer valid. Read it with
+    /// The legacy `at://{did}/space/...` form, which is not valid. Read it with
     /// `parse_legacy` and rewrite it with [`upgrade_legacy`].
     LegacyForm,
     /// Wrong number of path segments, an empty segment, or a trailing slash.
@@ -117,7 +117,7 @@ impl SpaceRef {
     }
 
     /// Parse the old `at://{did}/space/{type}/{skey}` form only, for reading
-    /// records written before the change.
+    /// records that hold that form.
     pub fn parse_legacy(input: &str) -> Result<Self, UriError> {
         match parse_legacy_segments(input)? {
             Parsed::Space(s) => Ok(s),
@@ -199,7 +199,7 @@ impl SpaceRecordUri {
     }
 
     /// Parse the old `at://{did}/space/...` record form only, for reading
-    /// records written before the change.
+    /// records that hold that form.
     pub fn parse_legacy(input: &str) -> Result<Self, UriError> {
         match parse_legacy_segments(input)? {
             Parsed::Record(r) => Ok(r),
@@ -241,8 +241,9 @@ impl std::str::FromStr for SpaceRecordUri {
     }
 }
 
-/// The new form of an old-form space or space-record URI, or `None` if
-/// `input` isn't a valid old-form one. A new-form URI isn't changed (`None`).
+/// The `at:space/` form of a legacy-form space or space-record URI, or
+/// `None` if `input` isn't a valid legacy-form one. An `at:space/` URI isn't
+/// changed (`None`).
 pub fn upgrade_legacy(input: &str) -> Option<String> {
     match parse_legacy_segments(input).ok()? {
         Parsed::Space(s) => Some(s.to_string()),
@@ -460,29 +461,29 @@ mod tests {
 
     #[test]
     fn tid_syntax() {
-        assert!(is_valid_tid("3mwcj3b6uak2f"));
+        assert!(is_valid_tid("3mbaaaaaaaa22"));
         assert!(is_valid_tid("3kbcq3p7ad422"));
         assert!(is_valid_tid("2222222222222"));
         assert!(is_valid_tid("jzzzzzzzzzzzz"));
         assert!(!is_valid_tid("kzzzzzzzzzzzz"));
-        assert!(!is_valid_tid("3mwcj3b6uak2"));
-        assert!(!is_valid_tid("3mwcj3b6uak2ff"));
-        assert!(!is_valid_tid("3MWCJ3B6UAK2F"));
+        assert!(!is_valid_tid("3mbaaaaaaaa2"));
+        assert!(!is_valid_tid("3mbaaaaaaaa222"));
+        assert!(!is_valid_tid("3MBAAAAAAAA22"));
         // 0 and 1 aren't in the alphabet. The reference tests use
         // `3kbcq3p7ad400` as a rev, which is not a valid TID.
         assert!(!is_valid_tid("3kbcq3p7ad400"));
         assert!(!is_valid_tid("3kbcq3p7ad411"));
     }
 
-    const SPACE: &str = "at:space/did:plc:ewvi7nxzyoun6zhxrhs64oiz/app.bsky.group/default";
-    const RECORD: &str = "at:space/did:plc:ewvi7nxzyoun6zhxrhs64oiz/app.bsky.group/default/did:plc:44ybard66vv44zksje25o7dz/app.bsky.feed.post/3jui7kd54zh2y";
-    const OLD_SPACE: &str = "at://did:plc:ewvi7nxzyoun6zhxrhs64oiz/space/app.bsky.group/default";
-    const OLD_RECORD: &str = "at://did:plc:ewvi7nxzyoun6zhxrhs64oiz/space/app.bsky.group/default/did:plc:44ybard66vv44zksje25o7dz/app.bsky.feed.post/3jui7kd54zh2y";
+    const SPACE: &str = "at:space/did:plc:aliceaaaaaaaaaaaaaaaaaaa/app.bsky.group/default";
+    const RECORD: &str = "at:space/did:plc:aliceaaaaaaaaaaaaaaaaaaa/app.bsky.group/default/did:plc:bobbbbbbbbbbbbbbbbbbbbbb/app.bsky.feed.post/3mbaaaaaaaa22";
+    const OLD_SPACE: &str = "at://did:plc:aliceaaaaaaaaaaaaaaaaaaa/space/app.bsky.group/default";
+    const OLD_RECORD: &str = "at://did:plc:aliceaaaaaaaaaaaaaaaaaaa/space/app.bsky.group/default/did:plc:bobbbbbbbbbbbbbbbbbbbbbb/app.bsky.feed.post/3mbaaaaaaaa22";
 
     #[test]
     fn parses_and_formats_space_ref() {
         let s = SpaceRef::parse(SPACE).unwrap();
-        assert_eq!(s.authority(), "did:plc:ewvi7nxzyoun6zhxrhs64oiz");
+        assert_eq!(s.authority(), "did:plc:aliceaaaaaaaaaaaaaaaaaaa");
         assert_eq!(s.space_type(), "app.bsky.group");
         assert_eq!(s.skey(), "default");
         assert_eq!(s.to_string(), SPACE);
@@ -492,9 +493,9 @@ mod tests {
     fn parses_and_formats_record() {
         let r = SpaceRecordUri::parse(RECORD).unwrap();
         assert_eq!(r.space().to_string(), SPACE);
-        assert_eq!(r.author(), "did:plc:44ybard66vv44zksje25o7dz");
+        assert_eq!(r.author(), "did:plc:bobbbbbbbbbbbbbbbbbbbbbb");
         assert_eq!(r.collection(), "app.bsky.feed.post");
-        assert_eq!(r.rkey(), "3jui7kd54zh2y");
+        assert_eq!(r.rkey(), "3mbaaaaaaaa22");
         assert_eq!(r.to_string(), RECORD);
     }
 
@@ -538,7 +539,7 @@ mod tests {
 
     #[test]
     fn public_uris_are_not_space_uris() {
-        let public = "at://did:plc:abc/app.bsky.feed.post/3jui7kd54zh2y";
+        let public = "at://did:plc:abc/app.bsky.feed.post/3mbaaaaaaaa22";
         assert!(!is_space_uri(public));
         assert_eq!(SpaceRef::parse(public), Err(UriError::NotSpaceUri));
         assert!(is_space_uri(SPACE));
@@ -546,7 +547,7 @@ mod tests {
         assert!(is_space_uri("at:space"));
         assert!(is_space_uri("AT:Space/x"));
         assert!(!is_space_uri("at:spacecraft/x"));
-        // The old form still counts, so it's never taken for public.
+        // The legacy form counts too, so it's never taken for public.
         assert!(is_space_uri(OLD_SPACE));
         assert!(is_space_uri("at://did:plc:abc/space"));
     }
@@ -575,8 +576,8 @@ mod tests {
             "at://did:plc:abc/space".to_owned(),
             "at://did:plc:abc/space.".to_owned(),
             "at://did:plc:abc/space, then".to_owned(),
-            format!("at://did:plc:abc/app.bsky.feed.post/3jui7kd54zh2y and {SPACE}"),
-            format!("at://did:plc:abc/app.bsky.feed.post/3jui7kd54zh2y and {OLD_SPACE}"),
+            format!("at://did:plc:abc/app.bsky.feed.post/3mbaaaaaaaa22 and {SPACE}"),
+            format!("at://did:plc:abc/app.bsky.feed.post/3mbaaaaaaaa22 and {OLD_SPACE}"),
         ] {
             assert!(contains_space_uri(&text), "{text}");
         }
@@ -585,9 +586,9 @@ mod tests {
             "plain words about space",
             "at:spacecraft",
             "at:space.example.thing",
-            "at://did:plc:abc/app.bsky.feed.post/3jui7kd54zh2y",
-            "at://did:plc:abc/spaces.example.thing/3jui7kd54zh2y",
-            "at://did:plc:abc/space.example.thing/3jui7kd54zh2y",
+            "at://did:plc:abc/app.bsky.feed.post/3mbaaaaaaaa22",
+            "at://did:plc:abc/spaces.example.thing/3mbaaaaaaaa22",
+            "at://did:plc:abc/space.example.thing/3mbaaaaaaaa22",
             "at://did:plc:abc",
             "at:/did:plc:abc/space/x",
             "at://did:plc:abc is me, see /space for more",
@@ -664,7 +665,7 @@ mod tests {
 
     #[test]
     fn did_syntax() {
-        assert!(is_valid_did("did:plc:ewvi7nxzyoun6zhxrhs64oiz"));
+        assert!(is_valid_did("did:plc:aliceaaaaaaaaaaaaaaaaaaa"));
         assert!(is_valid_did("did:web:example.com"));
         assert!(is_valid_did("did:web:localhost%3A1234"));
         assert!(!is_valid_did("did:PLC:abc"));
@@ -691,7 +692,7 @@ mod tests {
     #[test]
     fn record_key_syntax() {
         assert!(is_valid_record_key("self"));
-        assert!(is_valid_record_key("3jui7kd54zh2y"));
+        assert!(is_valid_record_key("3mbaaaaaaaa22"));
         assert!(is_valid_record_key("a:b~c_d-e.f"));
         assert!(is_valid_record_key(&"a".repeat(512)));
         assert!(!is_valid_record_key(&"a".repeat(513)));

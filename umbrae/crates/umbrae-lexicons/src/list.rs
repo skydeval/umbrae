@@ -37,7 +37,7 @@ pub const EXEMPTION_LABELER: &str = "tools.umbrae.exemption#labeler";
 pub const EXEMPTION_LIST: &str = "tools.umbrae.exemption#list";
 const PUBLIC_LIST: &str = "app.bsky.graph.list";
 
-/// What a list is for. New lists are `Mod` or `Curate`; `Block` and `Mute`
+/// What a list is for. New lists are `Mod`, `Curate` or `Reference`; `Block` and `Mute`
 /// are legacy: mod lists whose default action is that value, kept on edit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -443,7 +443,7 @@ mod tests {
     const LABELER: &str = "did:plc:labelerlllllllllllllllll";
     const SKEY: &str = "3mbbbbbbbbbb2";
     const RKEY: &str = "3mbaaaaaaaaa2";
-    const NOW: &str = "2026-11-19T10:00:00Z";
+    const NOW: &str = "2025-01-19T10:00:00Z";
 
     fn t(s: &str) -> Value {
         Value::Text(s.into())

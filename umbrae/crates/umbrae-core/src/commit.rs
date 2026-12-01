@@ -195,7 +195,7 @@ impl Commit {
     }
 
     /// The `Atproto-Space-Commit` header value, e.g.
-    /// `ver=1, repo="did:…", space="at:space/…", rev="3mwcj3b6uak2f", data=:…=:`.
+    /// `ver=1, repo="did:…", space="at:space/…", rev="3mbaaaaaaaa22", data=:…=:`.
     pub fn header(&self) -> String {
         let space = self.space.to_string();
         let mut ser = DictSerializer::new();

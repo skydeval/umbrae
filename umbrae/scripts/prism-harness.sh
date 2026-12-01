@@ -1,6 +1,6 @@
 #!/bin/sh
 # A reference spaces PDS for testing a real managing app (prism) live.
-# Run on the build machine from the workspace root:
+# It needs Docker. Run it from the workspace root:
 #   PRISM_UPSTREAM=http://<prism container>:<port> sh scripts/prism-harness.sh up
 #   sh scripts/prism-harness.sh down
 #

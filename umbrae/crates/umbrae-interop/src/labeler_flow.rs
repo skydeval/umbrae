@@ -34,9 +34,9 @@ use umbrae_lexicons::{
 };
 
 const CLIENT_HOST: &str = "https://client.interop.test";
-const CREATED: &str = "2026-11-13T10:00:00.000Z";
+const CREATED: &str = "2025-01-13T10:00:00.000Z";
 /// The old label key's retirement: after the first label, before the rest.
-const RETIRED: &str = "2026-11-13T10:30:00.000Z";
+const RETIRED: &str = "2025-01-13T10:30:00.000Z";
 const AUDIENCE: &str = "3mbaaaaaaace2";
 /// The audience's only member: never an account here, just a DID.
 const MOD: &str = "did:plc:moddddddddddddddddddddddd";
@@ -277,35 +277,35 @@ pub(crate) fn run(
     let src = labeler.did.as_str();
     plan.push((
         "3mbaaaaaaacc2",
-        label(src, &a, "spam", "2026-11-13T10:00:00.000Z"),
+        label(src, &a, "spam", "2025-01-13T10:00:00.000Z"),
     ));
-    let mut neg = label(src, &a, "spam", "2026-11-13T11:00:00.000Z");
+    let mut neg = label(src, &a, "spam", "2025-01-13T11:00:00.000Z");
     neg.neg = true;
     plan.push(("3mbaaaaaaacc3", neg));
     plan.push((
         "3mbaaaaaaacc4",
-        label(src, &a, "spam", "2026-11-13T12:00:00.000Z"),
+        label(src, &a, "spam", "2025-01-13T12:00:00.000Z"),
     ));
     plan.push((
         "3mbaaaaaaacc5",
-        label(src, &b, "rude", "2026-11-13T10:00:00.000Z"),
+        label(src, &b, "rude", "2025-01-13T10:00:00.000Z"),
     ));
-    let mut expired = label(src, &b, "nudity", "2026-11-13T10:00:00.000Z");
-    expired.exp = Some("2026-11-13T10:30:00.000Z".into());
+    let mut expired = label(src, &b, "nudity", "2025-01-13T10:00:00.000Z");
+    expired.exp = Some("2025-01-13T10:30:00.000Z".into());
     plan.push(("3mbaaaaaaacc6", expired));
     plan.push((
         "3mbaaaaaaacc7",
-        label(src, &a, "porn", "2026-11-13T10:00:00.000Z"),
+        label(src, &a, "porn", "2025-01-13T10:00:00.000Z"),
     ));
     plan.push((
         "3mbaaaaaaacca",
-        label(src, &b, "sexual", "2026-11-13T10:00:00.000Z"),
+        label(src, &b, "sexual", "2025-01-13T10:00:00.000Z"),
     ));
-    let mut neg2 = label(src, &b, "sexual", "2026-11-13T11:00:00.000Z");
+    let mut neg2 = label(src, &b, "sexual", "2025-01-13T11:00:00.000Z");
     neg2.neg = true;
     plan.push(("3mbaaaaaaaccb", neg2));
     // Restricted to the audience: only MOD may see it.
-    let mut restricted = label(src, &b, "graphic-media", "2026-11-13T12:00:00.000Z");
+    let mut restricted = label(src, &b, "graphic-media", "2025-01-13T12:00:00.000Z");
     restricted.audience = Some(AUDIENCE.into());
     plan.push(("3mbaaaaaaaccf", restricted));
     for (rkey, l) in &mut plan {
@@ -329,7 +329,7 @@ pub(crate) fn run(
 
     // Others writing labels into their own repos for the space: a reader
     // (no write access) and an outsider forging the labeler as src.
-    let forged = label(src, &a, "spam", "2026-11-13T13:00:00.000Z");
+    let forged = label(src, &a, "spam", "2025-01-13T13:00:00.000Z");
     let mut forged_neg = forged.clone();
     forged_neg.neg = true;
     let reader_write = write(&reader, LABEL, "3mbaaaaaaaccc", &label_json(&forged_neg))?;

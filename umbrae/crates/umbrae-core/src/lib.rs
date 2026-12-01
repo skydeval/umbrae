@@ -4,9 +4,8 @@
 //! repo host and space host) and applications (syncers, managing apps) build
 //! on these pieces.
 //!
-//! Tracks the atproto spaces proposal (0016) as of the 2026-11-12 release.
-//! The proposal is still an alpha; anything that may still move, such as
-//! the URI syntax, is kept inside a single module.
+//! Tracks the atproto spaces proposal (0016), which is an alpha. Anything
+//! that may move, such as the URI syntax, is kept inside a single module.
 
 pub mod cid;
 pub mod commit;

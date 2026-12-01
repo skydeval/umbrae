@@ -9,8 +9,8 @@
 //! - **`all`:** those, plus community spaces. Only a community's own app
 //!   reads its spaces, and only-me never goes to a community app, so this
 //!   reaches the communities the serving app itself manages;
-//! - **`off`,** a missing record or `newPosts`, or a value this version
-//!   doesn't know: nothing.
+//! - **`off`,** a missing record or `newPosts`, or an unrecognised value:
+//!   nothing.
 //!
 //! **No backfill.** Each version of the record takes effect at its
 //! boundary (`updatedAt`, else `createdAt`), clamped by the app's own
@@ -289,7 +289,7 @@ mod tests {
             assert_eq!(NewPosts::parse(unknown), NewPosts::Off, "{unknown:?}");
         }
         assert_eq!(NewPosts::from_prefs(None), NewPosts::Off);
-        let now = "2026-11-30T10:00:00Z";
+        let now = "2025-01-30T10:00:00Z";
         assert_eq!(
             NewPosts::from_prefs(Some(&prefs(None, now, None))),
             NewPosts::Off
@@ -335,53 +335,53 @@ mod tests {
     fn the_boundary_is_updated_at_else_created_at() {
         let p = prefs(
             Some("groups"),
-            "2026-11-01T00:00:00Z",
-            Some("2026-11-20T00:00:00Z"),
+            "2025-01-01T00:00:00Z",
+            Some("2025-01-20T00:00:00Z"),
         );
-        assert_eq!(prefs_since_ms(&p), Some(ms("2026-11-20T00:00:00Z")));
-        let p = prefs(Some("groups"), "2026-11-01T00:00:00Z", None);
-        assert_eq!(prefs_since_ms(&p), Some(ms("2026-11-01T00:00:00Z")));
+        assert_eq!(prefs_since_ms(&p), Some(ms("2025-01-20T00:00:00Z")));
+        let p = prefs(Some("groups"), "2025-01-01T00:00:00Z", None);
+        assert_eq!(prefs_since_ms(&p), Some(ms("2025-01-01T00:00:00Z")));
     }
 
     #[test]
     fn history_applies_the_level_in_effect_at_each_time() {
-        let start = ms("2026-10-01T00:00:00Z");
-        let nov1 = ms("2026-11-01T00:00:00Z");
-        let nov20 = ms("2026-11-20T00:00:00Z");
+        let start = ms("2024-12-01T00:00:00Z");
+        let jan1 = ms("2025-01-01T00:00:00Z");
+        let jan20 = ms("2025-01-20T00:00:00Z");
         let mut h = PrefsHistory::new(start);
         assert_eq!(h.current(), NewPosts::Off);
-        // groups on Nov 1, seen a minute later: in effect from Nov 1.
+        // groups on Jan 1, seen a minute later: in effect from Jan 1.
         h.observe(
-            Some(&prefs(Some("groups"), "2026-11-01T00:00:00Z", None)),
-            nov1 + 60_000,
+            Some(&prefs(Some("groups"), "2025-01-01T00:00:00Z", None)),
+            jan1 + 60_000,
         );
-        assert_eq!(h.level_at(nov1 - 1), NewPosts::Off);
-        assert_eq!(h.level_at(nov1), NewPosts::Groups);
-        // all on Nov 20: the groups history before it stays.
+        assert_eq!(h.level_at(jan1 - 1), NewPosts::Off);
+        assert_eq!(h.level_at(jan1), NewPosts::Groups);
+        // all on Jan 20: the groups history before it stays.
         h.observe(
             Some(&prefs(
                 Some("all"),
-                "2026-11-01T00:00:00Z",
-                Some("2026-11-20T00:00:00Z"),
+                "2025-01-01T00:00:00Z",
+                Some("2025-01-20T00:00:00Z"),
             )),
-            nov20 + 5_000,
+            jan20 + 5_000,
         );
-        assert_eq!(h.level_at(nov1 + 1), NewPosts::Groups);
-        assert_eq!(h.level_at(nov20), NewPosts::All);
+        assert_eq!(h.level_at(jan1 + 1), NewPosts::Groups);
+        assert_eq!(h.level_at(jan20), NewPosts::All);
         // A rewrite at the same level changes no level.
         let before = h.versions().to_vec();
         h.observe(
             Some(&prefs(
                 Some("all"),
-                "2026-11-01T00:00:00Z",
-                Some("2026-11-25T00:00:00Z"),
+                "2025-01-01T00:00:00Z",
+                Some("2025-01-25T00:00:00Z"),
             )),
-            ms("2026-11-25T00:00:01Z"),
+            ms("2025-01-25T00:00:01Z"),
         );
         assert_eq!(h.versions(), before);
-        assert_eq!(h.floor_ms(), ms("2026-11-25T00:00:01Z"));
+        assert_eq!(h.floor_ms(), ms("2025-01-25T00:00:01Z"));
         // Deleted: off from the app's sighting; the earlier levels stay.
-        let gone = ms("2026-11-26T00:00:00Z");
+        let gone = ms("2025-01-26T00:00:00Z");
         h.observe(None, gone);
         assert_eq!(h.level_at(gone - 1), NewPosts::All);
         assert_eq!(h.level_at(gone), NewPosts::Off);
@@ -389,8 +389,8 @@ mod tests {
         assert_eq!(
             h.versions(),
             [
-                (nov1, NewPosts::Groups),
-                (nov20, NewPosts::All),
+                (jan1, NewPosts::Groups),
+                (jan20, NewPosts::All),
                 (gone, NewPosts::Off)
             ]
         );
@@ -398,12 +398,12 @@ mod tests {
 
     #[test]
     fn history_clamps_stale_and_future_boundaries() {
-        let start = ms("2026-11-10T00:00:00Z");
+        let start = ms("2025-01-10T00:00:00Z");
         let mut h = PrefsHistory::new(start);
         // A record from long before the app began reading only-me: in effect
         // from the app's sighting, not from its createdAt.
         h.observe(
-            Some(&prefs(Some("groups"), "2025-01-01T00:00:00Z", None)),
+            Some(&prefs(Some("groups"), "2024-01-01T00:00:00Z", None)),
             start + 1_000,
         );
         assert_eq!(h.level_at(start), NewPosts::Off);
@@ -411,18 +411,18 @@ mod tests {
         // Turned off at a believable time; then on again with no updatedAt
         // at all. The stale createdAt can't reach back over the off: the
         // new version takes effect at the app's sighting of it.
-        let off_at = ms("2026-11-15T00:00:00Z");
+        let off_at = ms("2025-01-15T00:00:00Z");
         h.observe(
             Some(&prefs(
                 Some("off"),
-                "2025-01-01T00:00:00Z",
-                Some("2026-11-15T00:00:00Z"),
+                "2024-01-01T00:00:00Z",
+                Some("2025-01-15T00:00:00Z"),
             )),
             off_at + 2_000,
         );
-        let on_seen = ms("2026-11-18T00:00:00Z");
+        let on_seen = ms("2025-01-18T00:00:00Z");
         h.observe(
-            Some(&prefs(Some("groups"), "2025-01-01T00:00:00Z", None)),
+            Some(&prefs(Some("groups"), "2024-01-01T00:00:00Z", None)),
             on_seen,
         );
         assert_eq!(h.level_at(off_at - 1), NewPosts::Groups);
@@ -433,31 +433,31 @@ mod tests {
         // stated, a few minutes before the app saw it.
         let mut k = PrefsHistory::new(start);
         k.observe(
-            Some(&prefs(Some("groups"), "2026-11-12T00:00:00Z", None)),
-            ms("2026-11-12T00:00:10Z"),
+            Some(&prefs(Some("groups"), "2025-01-12T00:00:00Z", None)),
+            ms("2025-01-12T00:00:10Z"),
         );
         k.observe(
             Some(&prefs(
                 Some("all"),
-                "2026-11-12T00:00:00Z",
-                Some("2026-11-13T00:00:00Z"),
+                "2025-01-12T00:00:00Z",
+                Some("2025-01-13T00:00:00Z"),
             )),
-            ms("2026-11-13T00:05:00Z"),
+            ms("2025-01-13T00:05:00Z"),
         );
         assert_eq!(
             k.versions(),
             [
-                (ms("2026-11-12T00:00:00Z"), NewPosts::Groups),
-                (ms("2026-11-13T00:00:00Z"), NewPosts::All)
+                (ms("2025-01-12T00:00:00Z"), NewPosts::Groups),
+                (ms("2025-01-13T00:00:00Z"), NewPosts::All)
             ]
         );
         // A clock running ahead: in effect at the app's sighting, not later.
-        let seen = ms("2026-11-20T00:00:00Z");
+        let seen = ms("2025-01-20T00:00:00Z");
         h.observe(
             Some(&prefs(
                 Some("all"),
-                "2025-01-01T00:00:00Z",
-                Some("2026-11-21T00:00:00Z"),
+                "2024-01-01T00:00:00Z",
+                Some("2025-01-21T00:00:00Z"),
             )),
             seen,
         );
@@ -522,7 +522,7 @@ mod tests {
         let mut m = BTreeMap::from([
             ("$type".to_owned(), t(POST)),
             ("text".to_owned(), t("hello")),
-            ("createdAt".to_owned(), t("2026-11-30T10:00:00Z")),
+            ("createdAt".to_owned(), t("2025-01-30T10:00:00Z")),
         ]);
         if let Some(parent) = reply_to {
             let cid = umbrae_core::Cid::for_drisl(b"parent").to_string();
@@ -627,10 +627,10 @@ mod tests {
         let g = group();
         let bobs = g.space.record(BOB, POST, "3mbaaaaaaaaa2").unwrap();
         let top = checked(&bobs, &post_value(None));
-        let set = ms("2026-11-30T10:00:30Z");
-        let mut h = PrefsHistory::new(ms("2026-11-01T00:00:00Z"));
+        let set = ms("2025-01-30T10:00:30Z");
+        let mut h = PrefsHistory::new(ms("2025-01-01T00:00:00Z"));
         h.observe(
-            Some(&prefs(Some("groups"), "2026-11-30T10:00:30Z", None)),
+            Some(&prefs(Some("groups"), "2025-01-30T10:00:30Z", None)),
             set + 1_000,
         );
         let level = |first_seen: i64| h.level_at(sort_at(&top.created_at, first_seen));
@@ -647,9 +647,9 @@ mod tests {
             false
         ));
         // The same post, had the choice come a minute earlier: in.
-        let mut earlier = PrefsHistory::new(ms("2026-11-01T00:00:00Z"));
+        let mut earlier = PrefsHistory::new(ms("2025-01-01T00:00:00Z"));
         earlier.observe(
-            Some(&prefs(Some("groups"), "2026-11-30T09:59:00Z", None)),
+            Some(&prefs(Some("groups"), "2025-01-30T09:59:00Z", None)),
             set,
         );
         let l = earlier.level_at(sort_at(&top.created_at, set + 60_000));

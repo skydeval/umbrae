@@ -130,7 +130,7 @@ impl Directory {
                             (Some(op), "log") => (200, json!([op])),
                             (Some(op), "log/audit") => (
                                 200,
-                                json!([{ "did": did, "operation": op, "cid": "", "nullified": false, "createdAt": "2026-01-01T00:00:00.000Z" }]),
+                                json!([{ "did": did, "operation": op, "cid": "", "nullified": false, "createdAt": "2025-01-01T00:00:00.000Z" }]),
                             ),
                             _ => (404, json!({"message": "not found"})),
                         }
