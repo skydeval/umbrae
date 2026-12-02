@@ -83,7 +83,7 @@
         "author": {
           "type": "ref",
           "ref": "#author",
-          "description": "The record's author. For follow-request and join-request, the requester; for follow-approved, the owner. Absent for invite and join-approved, which never name a moderator."
+          "description": "The record's author. For follow-request and join-request, the requester; for follow-approved, the owner; for invite, the inviting moderator, and only when that moderator chose to be named (tools.umbrae.community.invite's nameInviter), absent otherwise. Absent for join-approved. Otherwise a moderator is never named."
         },
         "reason": {
           "type": "string",
@@ -100,7 +100,7 @@
             "invite",
             "join-approved"
           ],
-          "description": "One per record and recipient: reply over quote over mention over subscribed-post. Nobody is notified of its own record. reply goes to the parent's author, and to the root's author if someone else: in community and Umbrae spaces the root the app derives, in a private space the root the record claims. quote, in a private space, comes from a quote of any app.bsky.feed.post; elsewhere from a quote of a hidden post or of a public app.bsky.feed.post. subscribed-post comes from a top-level post by someone else in a space the caller's new-post level covers (tools.umbrae.notification.putPreferences). follow-request goes to a private account's owner for a pending request, follow-approved to the follower while it follows. join-request goes to each current moderator of a community for a pending request, while listMembers lists it; invite to the invited account for a pending invitation, while the invitee is admitted; join-approved to the account whose request the app accepted, while it's still a member. A membership row is one per community, account and reason, and a new one replaces it."
+          "description": "One per record and recipient: reply over quote over mention over subscribed-post. Nobody is notified of its own record. reply goes to the parent's author, and to the root's author if someone else: in community and Umbrae spaces the root the app derives, in a private space the root the record claims. quote, in a private space, comes from a quote of any app.bsky.feed.post; elsewhere from a quote of a hidden post or of a public app.bsky.feed.post. subscribed-post comes from a top-level post by someone else in a space the caller's new-post level covers (tools.umbrae.notification.putPreferences). follow-request goes to a private account's owner for a pending request, follow-approved to the follower while it follows. join-request goes to each current moderator of a community for a pending request, while listMembers lists it; invite to the invited account, kept with its state (inviteState) after the invitation is answered or withdrawn, while the invitee is admitted; join-approved to the account whose request the app accepted, while it's still a member. A membership row is one per community, account and reason, and a new one replaces it."
         },
         "reasonSubject": {
           "type": "string",
@@ -123,6 +123,35 @@
           "type": "string",
           "format": "datetime",
           "description": "For a record, the earlier of its createdAt and the app's first sighting of it, in UTC, to the millisecond; for a follow or membership row, its time at the app's clock."
+        },
+        "communityName": {
+          "type": "string",
+          "maxLength": 640,
+          "description": "The community's name, for the membership reasons."
+        },
+        "role": {
+          "type": "string",
+          "knownValues": [
+            "reader",
+            "writer"
+          ],
+          "description": "For invite: the role the invitation offers."
+        },
+        "inviteState": {
+          "type": "string",
+          "knownValues": [
+            "pending",
+            "joined",
+            "declined",
+            "withdrawn"
+          ],
+          "default": "pending",
+          "description": "For invite: where the invitation stands. joined and declined are the invitee's answers (tools.umbrae.community.join and leave); withdrawn is a moderator's tools.umbrae.community.cancelInvitation. Absent means pending."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "For invite: when inviteState last changed, at the app's clock. Absent while pending."
         }
       }
     },

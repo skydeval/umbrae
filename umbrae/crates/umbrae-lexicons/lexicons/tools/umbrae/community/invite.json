@@ -31,6 +31,11 @@
                 "writer"
               ],
               "description": "The role they join with. Absent: the community's default."
+            },
+            "nameInviter": {
+              "type": "boolean",
+              "default": false,
+              "description": "Name the inviting moderator to the invitee, in the invite notification. Off by default: moderators are otherwise never named to members."
             }
           }
         }
