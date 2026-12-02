@@ -4,10 +4,13 @@
 //! `notifySpaceUpdate` when a member posts, sync incrementally from the
 //! restored cursor, and see a removed member leave the writer set. Then an
 //! only-me space with a bookmark, readable by its owner alone, and the
-//! owner's notification choice there.
+//! owner's notification choice there. Last, a group whose owner is taken
+//! down at the host and restored.
 
 use crate::umbrae_flow::delegation;
 use crate::{Account, Pds, Report};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -683,7 +686,199 @@ pub(crate) fn run(
         },
     );
 
-    notification_prefs(pds, report, &transport, &directory, alice, bob, &me, &space)
+    notification_prefs(pds, report, &transport, &directory, alice, bob, &me, &space)?;
+    authority_takedown(pds, report, &transport, &directory, &inbox, &reg)
+}
+
+/// A host takedown of a space's authority: the reference PDS suspends the
+/// space's notifications while it lasts, and the first one after names the
+/// missed update as its previous revision, so the gap is seen and a sync
+/// from the cursor catches up. atproto-pds sends them throughout
+/// ([`crate::DIFFERENCES`]).
+fn authority_takedown(
+    pds: &Pds,
+    report: &mut Report,
+    transport: &Blocking<'_>,
+    directory: &Plc<'_>,
+    inbox: &Arc<Mutex<Inbox>>,
+    reg: &Notify,
+) -> Result<(), String> {
+    let pw = std::env::var("ADMIN_PW").map_err(|_| "ADMIN_PW is not set".to_owned())?;
+    let basic = format!("Basic {}", STANDARD.encode(format!("admin:{pw}")));
+    let owner = crate::create_account(pds, "tdowner")?;
+    let writer = crate::create_account(pds, "tdwriter")?;
+    let skey = "3mbbbbbbbbbt2";
+    let space = group_space(&owner.did, skey).map_err(|e| e.to_string())?;
+    let space_str = space.to_string();
+    let mut policy = json!({ "$type": "com.atproto.memberspace.policy" });
+    for (k, v) in group_policy(None).to_map() {
+        if let D::Bool(b) = v {
+            policy[k] = json!(b);
+        }
+    }
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": skey, "policy": policy }),
+        &owner.auth(),
+    )?
+    .ok("createSpace takedown")?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": space_str, "members": [{ "did": writer.did, "read": true, "write": true }] }),
+        &owner.auth(),
+    )?
+    .ok("putMembers takedown")?;
+    let post_by = |rkey: &str, text: &str| {
+        pds.post(
+            "com.atproto.space.createRecord",
+            &json!({ "space": space_str, "repo": writer.did, "collection": POST, "rkey": rkey,
+                "record": { "$type": POST, "text": text, "createdAt": CREATED } }),
+            &writer.auth(),
+        )
+    };
+    post_by("3mbaaaaaaat22", "before")?.ok("createRecord takedown")?;
+
+    // Registered and synced while the owner is active.
+    let d = delegation(pds, &space_str, &writer)?;
+    let cred = block_on(authorize(
+        transport,
+        directory,
+        &space,
+        Authorize {
+            delegation: &d,
+            attestation: None,
+            notify: Some(reg),
+        },
+        crate::now(),
+    ))
+    .map_err(|e| e.to_string())?;
+    let mut store = Store::new();
+    let (cursor, changes) = block_on(sync_space(
+        transport,
+        directory,
+        &cred,
+        &SpaceCursor::default(),
+        &lookup(&store),
+        crate::now(),
+    ))
+    .map_err(|e| e.to_string())?;
+    apply(&mut store, &changes);
+    let ours = |n: &Notification| {
+        n.space == space
+            && matches!(&n.update, Update::RepoWrite { repo, .. } if repo == &writer.did)
+    };
+    let ours_at = |i: usize| -> Option<Notification> {
+        inbox
+            .lock()
+            .unwrap()
+            .notifications
+            .iter()
+            .filter(|n| ours(n))
+            .nth(i)
+            .cloned()
+    };
+    let count = || {
+        inbox
+            .lock()
+            .unwrap()
+            .notifications
+            .iter()
+            .filter(|n| ours(n))
+            .count()
+    };
+    // The notification after the first `i`, if one arrives within 15 s.
+    let next_after = |i: usize| -> Option<Notification> {
+        for _ in 0..60 {
+            if let Some(n) = ours_at(i) {
+                return Some(n);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        None
+    };
+
+    // A write while the owner is active is notified: the baseline.
+    let before = count();
+    post_by("3mbaaaaaaat23", "active")?.ok("createRecord active")?;
+    let baseline = next_after(before).and_then(|n| match n.update {
+        Update::RepoWrite { space_rev, .. } => Some(space_rev),
+        _ => None,
+    });
+    let Some(last_seen) = baseline else {
+        report.check(
+            "sync: a writer's post in an active owner's group is notified",
+            Err(format!("{} notification(s) for the space", count())),
+        );
+        return Ok(());
+    };
+
+    // Taken down: the writer's post is accepted, and the reference PDS
+    // sends nothing.
+    let status = |applied: bool| {
+        pds.post(
+            "com.atproto.admin.updateSubjectStatus",
+            &json!({
+                "subject": { "$type": "com.atproto.admin.defs#repoRef", "did": owner.did },
+                "takedown": { "applied": applied, "ref": "interop" },
+            }),
+            &vec![("Authorization", basic.clone())],
+        )
+    };
+    status(true)?.ok("takedown owner")?;
+    let during = post_by("3mbaaaaaaat24", "taken down")?.status;
+    let quiet_from = count();
+    // Waits up to 15 s for a notification that shouldn't come.
+    let _ = next_after(quiet_from);
+    let sent_during = count() - quiet_from;
+    status(false)?.ok("restore owner")?;
+
+    // Restored: the next post is notified.
+    let resumed_from = count();
+    post_by("3mbaaaaaaat25", "restored")?.ok("createRecord restored")?;
+    let resumed = next_after(resumed_from);
+    let (_, changes) = block_on(sync_space(
+        transport,
+        directory,
+        &cred,
+        &cursor,
+        &lookup(&store),
+        crate::now(),
+    ))
+    .map_err(|e| e.to_string())?;
+    apply(&mut store, &changes);
+    let held =
+        |rkey: &str| store.contains_key(&(writer.did.clone(), POST.to_owned(), rkey.to_owned()));
+    let caught_up = held("3mbaaaaaaat24") && held("3mbaaaaaaat25");
+    // The last update seen before the restore: the baseline, or the post
+    // made while taken down if that was notified.
+    let seen_before_restore = match ours_at(quiet_from).map(|n| n.update) {
+        Some(Update::RepoWrite { space_rev, .. }) => space_rev,
+        _ => last_seen.clone(),
+    };
+    let follows_gap = resumed
+        .as_ref()
+        .is_some_and(|n| n.update.follows_gap(Some(&seen_before_restore)));
+    let got = match sent_during {
+        0 => "suppressed",
+        1 => "sent",
+        _ => "sent more than once",
+    };
+    let want = crate::answer_for(crate::TAKEDOWN_NOTIFY);
+    // Suppressed, the next notification follows a gap; sent, it doesn't.
+    let gap_ok = resumed.is_some() && follows_gap == (got == "suppressed");
+    report.check(
+        "sync: while a group's owner is taken down at the host, a writer's post is accepted and, on the reference PDS, not notified (an expected difference); after the restore the next notification follows a gap exactly when one was missed, and a sync from the cursor catches up",
+        if during == 200 && got == want && gap_ok && caught_up {
+            Ok(format!(
+                "{got} while taken down; resumed after {seen_before_restore}, gap {follows_gap}"
+            ))
+        } else {
+            Err(format!(
+                "post {during}, {got} while taken down (wanted {want}), resumed {resumed:?}, gap {follows_gap}, caught up {caught_up}"
+            ))
+        },
+    );
+    Ok(())
 }
 
 /// The notification choices: Alice's record at `self` in only-me, synced
@@ -831,7 +1026,7 @@ fn notification_prefs(
 }
 
 /// Everyone active, no blocks.
-fn umbrae_flow_ctx() -> impl umbrae::ViewContext {
+pub(crate) fn umbrae_flow_ctx() -> impl umbrae::ViewContext {
     struct Open;
     impl umbrae::ViewContext for Open {
         fn is_active(&self, _: &str) -> umbrae::Tri {

@@ -6,7 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.10.16] - 2026-12-01
+## [0.10.17] - 2026-12-02
+
+The interop harness runs against the released atproto spaces beta: Bluesky's reference PDS at bluesky-social/atproto `209184efa72fe60e6374bed5a8e9ad07bf9e0838`. Every check passed on it as it did on the alpha; no Umbrae code needed a change.
+
+### Added
+- `tools.umbrae.private.move` reports each batch: the optional outputs `moved` (the records this call moved) and `done` (true when nothing is left to move except refused records). Each call moves up to 200 records in the documented order, `refused` lists the records this call refused, and clients call again until `done` is true.
+- `scripts/build-reference-pds.sh` builds the reference PDS image, `atproto-reference:beta-209184efa7`, from the pinned commit with the repository's own Dockerfile. `PDS_IMPL=reference`, the default, runs that image; `PDS_IMPL=alpha` runs the earlier `ghcr.io/bluesky-social/atproto:pds-spaces-alpha` image.
+- Interop coverage, on both PDSes:
+  - a space parameter in the legacy `at://{did}/space/...` form is refused;
+  - while a group's owner is taken down at the host, a writer's post is accepted and, on the reference PDS, no notification is sent; after the restore the next notification follows a gap (`Update::follows_gap`), and a sync from the cursor catches up. atproto-pds keeps notifying, and then there's no gap;
+  - `importRepo` of the owner's group repo with a member record added keeps the other records. The reference PDS drops the archive's member records and publishes the real ones again, so the added account doesn't read the group; atproto-pds keeps the added record.
+
+  The two atproto-pds answers are listed in the harness's table of differences. A second table holds where the alpha answers differently from the beta.
+
+### Changed
+- Docs: detecting spaces support is the unauthenticated `getSpace` probe alone, as `describeServer` no longer reports `spacesAlpha`. Moving to another PDS says that the reference PDS's `importRepo` drops policy and member records and the new host publishes them again from the space's configuration, and that atproto-pds keeps them (clients-and-apps.md, accounts.md). Keeping a copy honest says that the reference PDS sends no notifications while a space's authority is taken down or deactivated, and how a syncer catches up. overview.md says the PDS refuses the legacy space URI form too. The READMEs name the reference PDS commit. Lexicons are republished with this release.
+
+## 0.10.16 - 2026-12-01
 
 ### Changed
 - The README carries crates.io, docs.rs, MSRV and license badges, and links each crate to its crates.io and docs.rs pages. This is the first version published to crates.io.
@@ -535,5 +552,5 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.16...HEAD
-[0.10.16]: https://github.com/skydeval/umbrae/releases/tag/v0.10.16
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.17...HEAD
+[0.10.17]: https://github.com/skydeval/umbrae/releases/tag/v0.10.17

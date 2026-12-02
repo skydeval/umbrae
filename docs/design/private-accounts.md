@@ -167,6 +167,12 @@ Notes on the move:
 
 A PDS may serve `tools.umbrae.private.move {direction: "private"|"public"}` for the authenticated account, doing the move server-side by the same rules and without the rate limits. Clients try it first and fall back to batches on `MethodNotImplemented`.
 
+- **One batch per call:** each call moves up to 200 records, in the order above, and answers `{moved?, done?, refused?}`:
+  - `moved`: the records this call moved;
+  - `refused`: the records this call refused, left where they were and listed to the owner, who may delete them;
+  - `done`: true when nothing is left to move except refused records.
+- **Clients call again until `done` is true,** showing progress from `moved` and collecting `refused` across calls. Progress is read from both sides, so a call after an interrupted one picks up where it stopped.
+
 ## The serving app
 
 - **`tools.umbrae.private.register`** (the owner): the app records that the account is private here and syncs the private space with its own attestation, registering for notifications. That sync carries the rules and the approvals; the app renews it itself, so it needs nothing more from the owner.

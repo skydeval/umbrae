@@ -747,6 +747,14 @@ mod tests {
         ] {
             assert!(get(nsid).is_some(), "{nsid}");
         }
+        // A native move reports each batch: what it moved, what it refused,
+        // and whether anything is left.
+        let mv: Value = serde_json::from_str(get(PRIVATE_MOVE).unwrap()).unwrap();
+        let out = &mv["defs"]["main"]["output"]["schema"];
+        assert_eq!(out["properties"]["moved"]["type"], "integer");
+        assert_eq!(out["properties"]["done"]["type"], "boolean");
+        assert_eq!(out["properties"]["refused"]["items"]["format"], "at-uri");
+        assert_eq!(out["required"], serde_json::json!([]));
         // Unfollowing: the method, `following` beside every state answer,
         // and departures naming approval keys.
         let unfollow: Value = serde_json::from_str(get(PRIVATE_UNFOLLOW).unwrap()).unwrap();

@@ -7,7 +7,7 @@
 
 Rust crates for [Umbrae](https://github.com/skydeval/umbrae): hidden posts, private accounts, communities and private labelers on [atproto spaces](https://atproto.com/specs/space).
 
-Umbrae isn't a server. It's lexicons, rules and protocol code that clients, PDSes and serving apps share. These crates are the reference for those rules. They're tested against two spaces PDS implementations: Bluesky's reference PDS and atproto-crates' atproto-pds.
+Umbrae isn't a server. It's lexicons, rules and protocol code that clients, PDSes and serving apps share. These crates are the reference for those rules. They're tested against two spaces PDS implementations: Bluesky's reference PDS (bluesky-social/atproto at `209184efa7`, the spaces beta) and atproto-crates' atproto-pds.
 
 | Crate | Docs | What |
 |---|---|---|

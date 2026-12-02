@@ -53,7 +53,7 @@ The lexicons are published for [Lexicon resolution](https://atproto.com/specs/le
 From `umbrae/`:
 
 - `sh scripts/ci.sh`: formatting, clippy and tests.
-- `sh scripts/interop.sh`: the interop run against the reference spaces PDS. It needs Docker.
+- `sh scripts/interop.sh`: the interop run against the reference spaces PDS, bluesky-social/atproto at `209184efa7` (the spaces beta), as an image `sh scripts/build-reference-pds.sh` builds. `PDS_IMPL=crates` runs it against atproto-pds instead. It needs Docker.
 
 ## Versioning
 

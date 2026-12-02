@@ -99,6 +99,7 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 - **After migrating:** the client runs the "after every write" steps once: a fresh delegation to each serving app, and `registerProfile` at each community app its audiences name.
 - **A lost tombstone:** a profile space deleted before the move answers `SpaceNotFound` at the new host, not `SpaceDeleted`, so a reader could fall back to legacy copies. The copy fallback is **sticky per DID** at the serving app: once it has seen an owner's profile space or its tombstone, it never falls back to copies for that DID, on any host. The serving app keeps that in its own table.
 - `allowedApps` moves with the policy, and the member list stays empty.
+- **Policy and member records** come from the space's configuration, not from the archive, on the reference PDS: `importRepo` drops them, and the new host publishes them again in the owner's repo, as the policy says (see [Moving to another PDS](clients-and-apps.md#moving-to-another-pds)).
 - **Blobs:** they're copied after the repos are imported, so the imported records already reference them.
 
 ### The block space after a move

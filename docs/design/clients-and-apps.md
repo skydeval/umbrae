@@ -75,6 +75,7 @@ A space type it doesn't handle, such as a list space, comes back as unknown and 
 - **A daily full fetch.** Op replay never learns that a host took a record down, so at least once a day the app drops each repo's cursor before `sync_space`, and every repo is fetched with `getRepo`.
 - **`RecordsTakendown`** (atproto-pds): while any record in a repo is taken down at its host, `getRepo` refuses the whole repo. `sync_space` reports `RepoChange::TakenDown`: the cursor is kept, and the app serves only the held records whose `(collection, rkey, cid)` `listRecords` still lists, dropping the rest. That listing isn't verified, so it only ever removes. A record `listRepoOps` returns but `listRecords` doesn't list is never served.
 - **Known limit:** atproto-pds returns a taken-down record's value in `listRepoOps`, so op replay can serve it for up to a day, until the next full fetch.
+- **An authority taken down at its host:** the reference PDS sends no update notifications for its spaces while the takedown or a deactivation lasts. Writers' writes are still accepted and sequenced. The first notification after the restore names the last missed update as its `prevSpaceRev`, so `Update::follows_gap` is true and the app syncs from its cursor, which catches up through `listWriters`. A registration that lapsed meanwhile gets its `registrationExpired` at that first update. atproto-pds keeps sending them.
 
 ## Blobs
 
@@ -91,15 +92,14 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 - **A space deleted before the move** answers `SpaceNotFound` at the new host. After a host change, `missing_space` says to stop serving it at once and drop its copy after 72 hours unless it answers again. Before any host change, only `SpaceDeleted` drops data.
 - **Lost revocations:** for up to 60 minutes the new host may accept a credential the old one revoked, within the existing bound of an hour.
 - **Community spaces** keep their policy, `managingApp` included, and the new host asks the same `checkAccess`. After migrating, the writer's client calls `registerSpace` at each community app where it's a writer.
-- **Groups:** policy and members move with the space. Members' repos don't move.
+- **Groups:** policy and members move with the space, in its configuration (`importSpaceMeta`). Members' repos don't move.
+- **Published policy and member records aren't imported.** Only the PDS writes `com.atproto.space.policy` and `com.atproto.memberspace.member` records, so the reference PDS drops them from a repo archive in `importRepo`, and in the authority's own repo publishes them again from the imported configuration. A member record added to an archive grants nothing. atproto-pds keeps an archive's records as they are, so there the published list is the one the archive carried. Readers see the authority's repo at a new rev and fetch it in full, as after any import.
 - **The hidden profile:** see [Moving to another PDS](accounts.md#moving-to-another-pds).
 - **A labeler** moves its in-space labels with its repos, one space at a time. They aren't signed, so nothing is re-signed. Its labeler space moves as any authority's space, and its `labelKey` is in its policies record.
 
 ## Detecting spaces support
 
-A PDS supports spaces if either:
-- `describeServer` reports `spacesAlpha: true` (the alpha only); or
-- an unauthenticated `com.atproto.space.getSpace` probe answers `401 AuthMissing`.
+A PDS supports spaces if an unauthenticated `com.atproto.space.getSpace` probe answers `401`. `describeServer` doesn't say.
 
 ## Lexicon resolution
 

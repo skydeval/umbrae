@@ -9,7 +9,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.10.16"
+version = "0.10.17"
 edition = "2021"
 license = "MPL-2.0"
 rust-version = "1.88"
@@ -20,7 +20,7 @@ keywords = ["atproto", "bluesky", "spaces", "privacy"]
 categories = ["network-programming", "cryptography"]
 
 [workspace.dependencies]
-umbrae = { path = "crates/umbrae", version = "0.10.16" }
-umbrae-core = { path = "crates/umbrae-core", version = "0.10.16" }
-umbrae-lexicons = { path = "crates/umbrae-lexicons", version = "0.10.16" }
-umbrae-sync = { path = "crates/umbrae-sync", version = "0.10.16" }
+umbrae = { path = "crates/umbrae", version = "0.10.17" }
+umbrae-core = { path = "crates/umbrae-core", version = "0.10.17" }
+umbrae-lexicons = { path = "crates/umbrae-lexicons", version = "0.10.17" }
+umbrae-sync = { path = "crates/umbrae-sync", version = "0.10.17" }

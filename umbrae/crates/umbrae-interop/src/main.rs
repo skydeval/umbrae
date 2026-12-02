@@ -1,8 +1,11 @@
 //! Interop harness: a syncer built on `umbrae-core`, run against the
-//! reference spaces PDS (`ghcr.io/bluesky-social/atproto:pds-spaces-alpha`)
-//! or, with `PDS_IMPL=crates`, against atproto-crates' `atproto-pds`.
-//! Where the two answer differently, [`DIFFERENCES`] says so; it's the only
-//! place an assertion forks.
+//! reference spaces PDS (bluesky-social/atproto at the commit
+//! `scripts/build-reference-pds.sh` pins, the spaces beta) or, with
+//! `PDS_IMPL=crates`, against atproto-crates' `atproto-pds`. `PDS_IMPL=alpha`
+//! runs the reference PDS's spaces alpha image.
+//! Where the two answer differently, [`DIFFERENCES`] says so, and
+//! [`ALPHA_DIFFERENCES`] where the alpha does; they're the only places an
+//! assertion forks.
 //!
 //! It serves a mock PLC directory for the PDS, creates accounts, sets up a
 //! memberspace with a member who writes, and then syncs that member's repo
@@ -14,9 +17,10 @@
 //! flows with the `umbrae` crates,
 //! `labeler_flow` the private-labeler flow, `sync_flow` the
 //! `umbrae-sync` crate end to end, notifications included, and
-//! `community_flow` a community's per-author spaces against a stand-in
-//! managing app, `private_flow` a private account against a stand-in
-//! serving app, and `label_space_flow` in-space labels and takedowns.
+//! `migrate_flow` a space repo import, `community_flow` a community's
+//! per-author spaces against a stand-in managing app, `private_flow` a
+//! private account against a stand-in serving app, and `label_space_flow`
+//! in-space labels and takedowns.
 //!
 //! Run by `scripts/interop.sh`, which needs Docker; never against a public
 //! service.
@@ -25,6 +29,7 @@ mod community_flow;
 mod label_space_flow;
 mod labeler_flow;
 mod lexjson;
+mod migrate_flow;
 mod plc;
 mod prism_mode;
 mod private_flow;
@@ -51,8 +56,9 @@ const SKEY: &str = "interop";
 const COLLECTION: &str = "com.example.post";
 
 /// Where the two PDSes answer differently, as `(where, reference,
-/// atproto-pds)`. A check asserting one of these accepts either answer; any
-/// other mismatch fails.
+/// atproto-pds)`. A check asserting one of these with [`same_answer`]
+/// accepts either answer, and one using [`answer_for`] the answer of the PDS
+/// under test; any other mismatch fails.
 const DIFFERENCES: &[(&str, &str, &str)] = &[
     (
         "a space repo read with no auth",
@@ -85,7 +91,20 @@ const DIFFERENCES: &[(&str, &str, &str)] = &[
         "served",
         "SpaceNotFound",
     ),
+    (TAKEDOWN_NOTIFY, "suppressed", "sent"),
+    (IMPORT_MEMBERS, "dropped", "kept"),
 ];
+
+/// Where the reference PDS's spaces alpha (`PDS_IMPL=alpha`) answers
+/// differently from the beta, as `(where, beta, alpha)`. Checks that use
+/// [`answer_for`] expect the alpha's answer from the alpha.
+const ALPHA_DIFFERENCES: &[(&str, &str, &str)] = &[
+    (TAKEDOWN_NOTIFY, "suppressed", "sent"),
+    (IMPORT_MEMBERS, "dropped", "kept"),
+];
+
+const TAKEDOWN_NOTIFY: &str = "notifications while a space's authority is taken down at the host";
+const IMPORT_MEMBERS: &str = "member records in an archive given to importRepo";
 
 /// Whether `got` is `want`, or its counterpart in [`DIFFERENCES`].
 fn same_answer(want: &str, got: &str) -> bool {
@@ -95,9 +114,37 @@ fn same_answer(want: &str, got: &str) -> bool {
             .any(|(_, r, c)| (*r == want && *c == got) || (*c == want && *r == got))
 }
 
-/// The PDS under test: `PDS_IMPL`, `reference` unless set to `crates`.
+/// The answer the PDS under test gives at `row`, a difference listed in
+/// [`DIFFERENCES`] or [`ALPHA_DIFFERENCES`]: atproto-pds's or the alpha's
+/// where its table lists the row, and the reference PDS's otherwise.
+fn answer_for(row: &str) -> &'static str {
+    let find = |table: &'static [(&'static str, &'static str, &'static str)]| {
+        table.iter().find(|(w, _, _)| *w == row)
+    };
+    let reference = find(DIFFERENCES)
+        .or_else(|| find(ALPHA_DIFFERENCES))
+        .map(|(_, r, _)| *r)
+        .unwrap_or_else(|| panic!("{row} is not a listed difference"));
+    let table = if crates_pds() {
+        DIFFERENCES
+    } else if alpha_pds() {
+        ALPHA_DIFFERENCES
+    } else {
+        return reference;
+    };
+    find(table).map_or(reference, |(_, _, other)| *other)
+}
+
+/// The PDS under test: `PDS_IMPL`, `reference` unless set to `crates` or
+/// `alpha`. The alpha is checked as the reference PDS, apart from
+/// [`ALPHA_DIFFERENCES`].
 fn crates_pds() -> bool {
     std::env::var("PDS_IMPL").as_deref() == Ok("crates")
+}
+
+/// Whether the PDS under test is the reference PDS's spaces alpha.
+fn alpha_pds() -> bool {
+    std::env::var("PDS_IMPL").as_deref() == Ok("alpha")
 }
 
 struct Resp {
@@ -349,6 +396,8 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     wait_ready(pds)?;
     let which = if crates_pds() {
         "atproto-pds"
+    } else if alpha_pds() {
+        "reference, spaces alpha"
     } else {
         "reference"
     };
@@ -837,6 +886,19 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
         },
     );
 
+    // The legacy form of the same space is refused as a parameter, by the
+    // account that reads it in the current form a moment earlier.
+    let legacy = format!("at://{}/space/{SPACE_TYPE}/{SKEY}", alice.did);
+    let r = pds.get(
+        "com.atproto.space.getLatestCommit",
+        &[("space", &legacy), ("repo", &bob.did)],
+        &bob.auth(),
+    )?;
+    report.check(
+        "a space parameter in the legacy at:// form is refused",
+        expect_refusal(&r, Some("InvalidRequest")),
+    );
+
     umbrae_flow::run(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::lists(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::followers(pds, dir, report, &alice, &bob, &carol)?;
@@ -844,6 +906,7 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     umbrae_flow::list_pictures(pds, dir, report)?;
     labeler_flow::run(pds, dir, report, &carol)?;
     sync_flow::run(pds, dir, report, &alice, &bob)?;
+    migrate_flow::run(pds, report)?;
     community_flow::run(pds, dir, report)?;
     private_flow::run(pds, dir, report)?;
     label_space_flow::run(pds, dir, report)?;

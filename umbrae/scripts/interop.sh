@@ -1,11 +1,16 @@
 #!/bin/sh
 # Interop run: a spaces PDS against a syncer built on umbrae-core. It needs
 # Docker. Run it from the workspace root:
-#   sh scripts/interop.sh                   # the reference PDS
+#   sh scripts/interop.sh                   # the reference PDS (spaces beta)
 #   PDS_IMPL=crates sh scripts/interop.sh   # atproto-pds (atproto-crates)
+#   PDS_IMPL=alpha sh scripts/interop.sh    # the reference PDS's spaces alpha
 #
-# PDS_IMPL=crates needs the image scripts/build-atproto-pds.sh builds, at
-# the commit pinned there.
+# PDS_IMPL=reference (the default) needs the image
+# scripts/build-reference-pds.sh builds from bluesky-social/atproto, and
+# PDS_IMPL=crates the one scripts/build-atproto-pds.sh builds, each at the
+# commit pinned there. PDS_IMPL=alpha runs the published
+# ghcr.io/bluesky-social/atproto:pds-spaces-alpha image; the harness checks
+# it as the reference PDS, apart from where the alpha answers differently.
 #
 # Everything runs on a private Docker network with no host ports. The PDS
 # resolves DIDs through a mock PLC directory inside the harness, never the
@@ -22,7 +27,7 @@ NET=umbrae-interop
 PDS=umbrae-interop-pds
 HARNESS=umbrae-interop-harness
 CLIENT=umbrae-interop-client
-IMAGE=ghcr.io/bluesky-social/atproto:pds-spaces-alpha
+IMAGE=
 RUST=rust:1.90-bookworm
 NGINX=nginx:1.27-alpine
 # The PDS wants a hostname with at least two segments; it gets one as a
@@ -32,13 +37,19 @@ CLIENT_HOST=client.interop.test
 BACKEND=umbrae-interop-pds-backend
 here=$(cd "$(dirname "$0")/.." && pwd)
 case "$PDS_IMPL" in
-reference) ;;
+reference)
+	pin=$(sed -n 's/^PIN=//p' "$here/scripts/build-reference-pds.sh")
+	IMAGE=atproto-reference:beta-$(printf '%.10s' "$pin")
+	;;
+alpha)
+	IMAGE=ghcr.io/bluesky-social/atproto:pds-spaces-alpha
+	;;
 crates)
 	pin=$(sed -n 's/^PIN=//p' "$here/scripts/build-atproto-pds.sh")
 	IMAGE=atproto-pds:interop-$(printf '%.10s' "$pin")
 	;;
 *)
-	echo "PDS_IMPL must be reference or crates"
+	echo "PDS_IMPL must be reference, crates or alpha"
 	exit 2
 	;;
 esac
