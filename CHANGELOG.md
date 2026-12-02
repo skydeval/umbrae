@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Docs: an app may grandfather hidden replies to public posts that it held before upgrading to 0.11.0, by exact `(uri, cid)`. The list only shrinks, and every other record of that shape is refused (hidden-posts.md).
+
 ## [0.11.0] - 2026-12-02
 
 A minor release: the app APIs (both parts) ship together, with changes to shipped behaviour. Breaking:

@@ -55,7 +55,7 @@ The placement helpers take the actor. **In a community**, everyone writes only i
 
 - **Replies:**
   - a reply's parent and root are hidden posts in its own space;
-  - a reply naming a public parent or root is refused, and isn't served. A record of that shape written before 0.11.0 stops being served too; a client may offer to rewrite it as a quote.
+  - a reply naming a public parent or root is refused, and isn't served. A record of that shape written before 0.11.0 stops being served too; a client may offer to rewrite it as a quote. An app may grandfather the ones it already held when it upgraded: it records their exact `(uri, cid)` at the upgrade and keeps serving those as before. The list only shrinks: an edit (a new `cid`) or a delete removes an entry, and nothing is added after the upgrade. Every other record of that shape is refused.
 - **Gates:** a `tools.umbrae.threadgate` or `tools.umbrae.postgate` with a rule type the reader doesn't know stays valid. The unknown rule admits nobody (in a postgate, disables nothing), so the gate fails closed.
 - **Likes and reposts:**
   - the subject is a `tools.umbrae.post` in the record's own space;
