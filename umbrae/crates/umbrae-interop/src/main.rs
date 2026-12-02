@@ -2,12 +2,13 @@
 //! reference spaces PDS (bluesky-social/atproto at the commit
 //! `scripts/build-reference-pds.sh` pins, the spaces beta) or, with
 //! `PDS_IMPL=crates`, against atproto-crates' `atproto-pds`. `PDS_IMPL=alpha`
-//! runs the reference PDS's spaces alpha image, and `PDS_IMPL=locus` an
-//! Aurora-Locus image.
+//! runs the reference PDS's spaces alpha image, `PDS_IMPL=locus` an
+//! Aurora-Locus image, and `PDS_IMPL=published` the production PDS image.
 //! Where the two answer differently, [`DIFFERENCES`] says so, and
-//! [`ALPHA_DIFFERENCES`] where the alpha does, and [`LOCUS_DIFFERENCES`]
-//! where Aurora-Locus does; they're the only places an assertion forks.
-//! Aurora-Locus is otherwise held to the reference PDS's answers.
+//! [`ALPHA_DIFFERENCES`] where the alpha does, [`LOCUS_DIFFERENCES`] where
+//! Aurora-Locus does and [`PUBLISHED_DIFFERENCES`] where the production
+//! image does; they're the only places an assertion forks. Aurora-Locus and
+//! the production image are otherwise held to the reference PDS's answers.
 //!
 //! It serves a mock PLC directory for the PDS, creates accounts, sets up a
 //! memberspace with a member who writes, and then syncs that member's repo
@@ -110,22 +111,28 @@ const ALPHA_DIFFERENCES: &[(&str, &str, &str)] = &[
 /// [`answer_for`] expect Aurora-Locus's answer from it.
 const LOCUS_DIFFERENCES: &[(&str, &str, &str)] = &[(PUBLIC_AT_SPACE, "accepted", "refused")];
 
+/// Where the production PDS image (`PDS_IMPL=published`) answers
+/// differently from the reference PDS's spaces beta, as `(where, reference,
+/// production)`. Checks that use [`answer_for`] expect its answer from it.
+const PUBLISHED_DIFFERENCES: &[(&str, &str, &str)] = &[];
+
 const PUBLIC_AT_SPACE: &str = "a public record naming an at:space URI in an at-uri field";
 const TAKEDOWN_NOTIFY: &str = "notifications while a space's authority is taken down at the host";
 const IMPORT_MEMBERS: &str = "member records in an archive given to importRepo";
 
 /// Whether `got` is `want`, or its counterpart in [`DIFFERENCES`].
 ///
-/// Against Aurora-Locus it's strict: `got` must be the reference PDS's
-/// answer, `want` or the reference side of a [`DIFFERENCES`] row whose
-/// atproto-pds side is `want`. atproto-pds's answers don't count. Its own
-/// documented differences are in [`LOCUS_DIFFERENCES`], read through
+/// Against Aurora-Locus and the production image it's strict: `got` must be
+/// the reference PDS's answer, `want` or the reference side of a
+/// [`DIFFERENCES`] row whose atproto-pds side is `want`. atproto-pds's
+/// answers don't count. Their own documented differences are in
+/// [`LOCUS_DIFFERENCES`] and [`PUBLISHED_DIFFERENCES`], read through
 /// [`answer_for`].
 fn same_answer(want: &str, got: &str) -> bool {
     if got == want {
         return true;
     }
-    if locus_pds() {
+    if locus_pds() || published_pds() {
         let reference = DIFFERENCES
             .iter()
             .find(|(_, _, c)| *c == want)
@@ -148,6 +155,7 @@ fn answer_for(row: &str) -> &'static str {
     let reference = find(DIFFERENCES)
         .or_else(|| find(ALPHA_DIFFERENCES))
         .or_else(|| find(LOCUS_DIFFERENCES))
+        .or_else(|| find(PUBLISHED_DIFFERENCES))
         .map(|(_, r, _)| *r)
         .unwrap_or_else(|| panic!("{row} is not a listed difference"));
     let table = if crates_pds() {
@@ -156,6 +164,8 @@ fn answer_for(row: &str) -> &'static str {
         ALPHA_DIFFERENCES
     } else if locus_pds() {
         LOCUS_DIFFERENCES
+    } else if published_pds() {
+        PUBLISHED_DIFFERENCES
     } else {
         return reference;
     };
@@ -186,6 +196,12 @@ fn client_url() -> String {
 /// reference PDS, strictly (see [`same_answer`]).
 fn locus_pds() -> bool {
     std::env::var("PDS_IMPL").as_deref() == Ok("locus")
+}
+
+/// Whether the PDS under test is the production PDS image. It's checked as
+/// the reference PDS, strictly (see [`same_answer`]).
+fn published_pds() -> bool {
+    std::env::var("PDS_IMPL").as_deref() == Ok("published")
 }
 
 struct Resp {
@@ -441,6 +457,8 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
         "reference, spaces alpha"
     } else if locus_pds() {
         "Aurora-Locus"
+    } else if published_pds() {
+        "reference, production image"
     } else {
         "reference"
     };

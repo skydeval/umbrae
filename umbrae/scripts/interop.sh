@@ -5,6 +5,7 @@
 #   PDS_IMPL=crates sh scripts/interop.sh   # atproto-pds (atproto-crates)
 #   PDS_IMPL=alpha sh scripts/interop.sh    # the reference PDS's spaces alpha
 #   PDS_IMPL=locus sh scripts/interop.sh    # Aurora-Locus
+#   PDS_IMPL=published sh scripts/interop.sh  # the production PDS image
 #
 # PDS_IMPL=reference (the default) needs the image
 # scripts/build-reference-pds.sh builds from bluesky-social/atproto, and
@@ -14,6 +15,11 @@
 # it as the reference PDS, apart from where the alpha answers differently.
 # PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-98c40bf
 # unless LOCUS_IMAGE names another, set up unattended on first start; the
+# harness checks it as the reference PDS, strictly, apart from where it
+# answers differently. PDS_IMPL=published runs the production PDS image,
+# ghcr.io/bluesky-social/pds:0.4 pinned to the digest below (its health
+# check reports 0.4.6000, from @atproto/pds 0.6.0), with the reference
+# PDS's settings and an empty data directory at /pds; the
 # harness checks it as the reference PDS, strictly, apart from where it
 # answers differently.
 #
@@ -58,8 +64,12 @@ crates)
 locus)
 	IMAGE=${LOCUS_IMAGE:-aurora-locus:spaces-98c40bf}
 	;;
+published)
+	# ghcr.io/bluesky-social/pds:0.4 as of 2026-11-30.
+	IMAGE=ghcr.io/bluesky-social/pds@sha256:56a265473c54e76aa69902f73a6ec6eb44d90b49a40526a725bcf69ec3e22f93
+	;;
 *)
-	echo "PDS_IMPL must be reference, crates, alpha or locus"
+	echo "PDS_IMPL must be reference, crates, alpha, locus or published"
 	exit 2
 	;;
 esac
@@ -134,6 +144,9 @@ if [ "$PDS_IMPL" = crates ]; then
 elif [ "$PDS_IMPL" = locus ]; then
 	echo "== Aurora-Locus $IMAGE $(docker image inspect --format '{{.Id}}' "$IMAGE")"
 	front_alias=
+elif [ "$PDS_IMPL" = published ]; then
+	echo "== production PDS $IMAGE $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE")"
+	front_alias=
 else
 	echo "== image $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
 	front_alias=
@@ -187,13 +200,23 @@ elif [ "$PDS_IMPL" = locus ]; then
 		-e PDS_ADMIN_PASSWORD="$ADMIN_PW" \
 		"$IMAGE" >/dev/null || { cleanup; exit 1; }
 else
-	docker run -d --name "$PDS" --network "$NET" --network-alias "$PDS_HOST" \
+	# The production image has no data directory of its own (it expects
+	# one mounted at /pds) and the PDS doesn't create it; this run gives it
+	# an empty one.
+	data=/app/data
+	data_mount=
+	if [ "$PDS_IMPL" = published ]; then
+		data=/pds
+		data_mount="--tmpfs /pds"
+	fi
+	# shellcheck disable=SC2086
+	docker run -d --name "$PDS" --network "$NET" --network-alias "$PDS_HOST" $data_mount \
 		-v "$tmp/ca.pem":/interop-ca.pem:ro \
 		-e NODE_EXTRA_CA_CERTS=/interop-ca.pem \
 		-e PDS_HOSTNAME="$PDS_HOST" \
 		-e PDS_PORT=3000 \
-		-e PDS_DATA_DIRECTORY=/app/data \
-		-e PDS_BLOBSTORE_DISK_LOCATION=/app/data/blocks \
+		-e PDS_DATA_DIRECTORY="$data" \
+		-e PDS_BLOBSTORE_DISK_LOCATION="$data/blocks" \
 		-e PDS_DID_PLC_URL="http://$HARNESS:2582" \
 		-e PDS_JWT_SECRET="$(openssl rand -hex 16)" \
 		-e PDS_DPOP_SECRET="$(openssl rand -hex 32)" \

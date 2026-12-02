@@ -53,7 +53,7 @@ The lexicons are published for [Lexicon resolution](https://atproto.com/specs/le
 From `umbrae/`:
 
 - `sh scripts/ci.sh`: formatting, clippy and tests.
-- `sh scripts/interop.sh`: the interop run against the reference spaces PDS, bluesky-social/atproto at `209184efa7` (the spaces beta), as an image `sh scripts/build-reference-pds.sh` builds. `PDS_IMPL=crates` runs it against atproto-pds instead, `PDS_IMPL=alpha` against the reference PDS's spaces alpha image, and `PDS_IMPL=locus` against an Aurora-Locus image (`aurora-locus:spaces-98c40bf`, or `LOCUS_IMAGE`). It needs Docker.
+- `sh scripts/interop.sh`: the interop run against the reference spaces PDS, bluesky-social/atproto at `209184efa7` (the spaces beta), as an image `sh scripts/build-reference-pds.sh` builds. `PDS_IMPL=crates` runs it against atproto-pds instead, `PDS_IMPL=alpha` against the reference PDS's spaces alpha image, `PDS_IMPL=locus` against an Aurora-Locus image (`aurora-locus:spaces-98c40bf`, or `LOCUS_IMAGE`), and `PDS_IMPL=published` against the production PDS image `ghcr.io/bluesky-social/pds:0.4`, pinned by digest. It needs Docker.
 
 ## Versioning
 
