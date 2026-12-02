@@ -15,8 +15,8 @@
 //! Then: the community's labeler labels and takes down a writer's posts,
 //! is pushed out with `removeWriter` and comes back; a configured labeler
 //! labels an everyone post next to an untrusted replier; a group owner
-//! takes down a member's reply; and, on atproto-pds only, a host record
-//! takedown through `umbrae-sync`. Every decision is the `umbrae` crate's,
+//! takes down a member's reply; and, on atproto-pds and Aurora-Locus only, a
+//! host record takedown through `umbrae-sync`. Every decision is the `umbrae` crate's,
 //! from what was synced.
 
 use crate::labeler_flow::Client;
@@ -48,8 +48,6 @@ use umbrae_sync::{authorize, sync_space, Authorize, RepoChange, SpaceCursor};
 
 const APP_DID: &str = "did:plc:labelsappaaaaaaaaaaaaaaa";
 const APP_SERVICE: &str = "umbrae_app";
-/// The TLS front end, which proxies `/xrpc/` to the harness.
-const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const KEY: &str = "labels";
 const CREATED: &str = "2025-01-27T12:00:00.000Z";
@@ -349,7 +347,7 @@ pub(crate) fn run(
             "verificationMethods": {},
             "rotationKeys": [],
             "alsoKnownAs": [],
-            "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": HOST } },
+            "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": crate::client_url() } },
             "prev": null,
         }),
     );
@@ -869,14 +867,16 @@ fn groups(pds: &Pds, dir: &crate::plc::Directory, report: &mut Report) -> Result
             Err(format!("taken down {:?}", st.taken_down))
         },
     );
-    if crate::crates_pds() {
+    if crate::crates_pds() || crate::locus_pds() {
         record_takedown(pds, dir, report, &space, &alice, &carol, &p)?;
     }
     Ok(())
 }
 
-/// atproto-pds only: a host takedown of one of Alice's records, seen
-/// through `umbrae-sync`.
+/// atproto-pds and Aurora-Locus only: a host takedown of one of Alice's
+/// records, seen through `umbrae-sync`. atproto-pds takes it with
+/// `admin.takedownSpaceRecord`; Aurora-Locus with `admin.updateSubjectStatus`
+/// on a strong ref to the record's `at:space` URI.
 fn record_takedown(
     pds: &Pds,
     dir: &crate::plc::Directory,
@@ -916,7 +916,7 @@ fn record_takedown(
     };
     let (c0, changes) = sync_from(&SpaceCursor::default(), &store)?;
     apply(&mut store, &changes);
-    let (tp, _) = put(
+    let (tp, tp_ref) = put(
         pds,
         space,
         alice,
@@ -935,13 +935,30 @@ fn record_takedown(
     };
     let held_before = store.contains_key(&key(&tp));
     let basic = format!("Basic {}", STANDARD.encode(format!("admin:{pw}")));
-    let td = pds
-        .post(
-            "com.atproto.admin.takedownSpaceRecord",
-            &json!({ "space": space.to_string(), "collection": POST, "rkey": tp.rkey() }),
-            &vec![("Authorization", basic)],
-        )?
-        .ok("takedownSpaceRecord")?;
+    let (who, td) = if crate::locus_pds() {
+        let mut subject = tp_ref.clone();
+        subject["$type"] = json!("com.atproto.repo.strongRef");
+        (
+            "Aurora-Locus",
+            pds.post(
+                "com.atproto.admin.updateSubjectStatus",
+                &json!({ "subject": subject,
+                    "takedown": { "applied": true, "ref": "interop" } }),
+                &vec![("Authorization", basic)],
+            )?
+            .ok("updateSubjectStatus (record takedown)")?,
+        )
+    } else {
+        (
+            "atproto-pds",
+            pds.post(
+                "com.atproto.admin.takedownSpaceRecord",
+                &json!({ "space": space.to_string(), "collection": POST, "rkey": tp.rkey() }),
+                &vec![("Authorization", basic)],
+            )?
+            .ok("takedownSpaceRecord")?,
+        )
+    };
     // The daily resync: every cursor dropped.
     let (next, changes) = sync_from(&SpaceCursor::default(), &store)?;
     let taken = changes.iter().find_map(|c| match c {
@@ -950,7 +967,7 @@ fn record_takedown(
     });
     apply(&mut store, &changes);
     report.check(
-        "labels: atproto-pds: after a host takedown of Alice's post, a full sync answers RecordsTakendown for her repo; the syncer keeps no cursor for it and drops only that record",
+        &format!("labels: {who}: after a host takedown of Alice's post, a full sync answers RecordsTakendown for her repo; the syncer keeps no cursor for it and drops only that record"),
         match &taken {
             Some(listed)
                 if held_before
@@ -973,13 +990,22 @@ fn record_takedown(
             .any(|o| o.rkey == tp.rkey() && o.record.is_some()),
         _ => false,
     });
-    report.check(
-        "labels: atproto-pds: known limit: an op replay from an older cursor still carries the taken-down post",
-        if replayed {
-            Ok("carried, a known limit".into())
-        } else {
-            Err(format!("not carried (changed upstream?): {changes:?}"))
-        },
-    );
+    if crate::locus_pds() {
+        // Not asserted either way: carrying it is atproto-pds's known limit,
+        // and leaving it out is better.
+        report.check(
+            "labels: Aurora-Locus: an op replay from an older cursor after the takedown (carried or not, as atproto-pds's known limit)",
+            Ok(if replayed { "carried" } else { "not carried" }.into()),
+        );
+    } else {
+        report.check(
+            "labels: atproto-pds: known limit: an op replay from an older cursor still carries the taken-down post",
+            if replayed {
+                Ok("carried, a known limit".into())
+            } else {
+                Err(format!("not carried (changed upstream?): {changes:?}"))
+            },
+        );
+    }
     Ok(())
 }

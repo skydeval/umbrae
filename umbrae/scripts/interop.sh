@@ -4,6 +4,7 @@
 #   sh scripts/interop.sh                   # the reference PDS (spaces beta)
 #   PDS_IMPL=crates sh scripts/interop.sh   # atproto-pds (atproto-crates)
 #   PDS_IMPL=alpha sh scripts/interop.sh    # the reference PDS's spaces alpha
+#   PDS_IMPL=locus sh scripts/interop.sh    # Aurora-Locus
 #
 # PDS_IMPL=reference (the default) needs the image
 # scripts/build-reference-pds.sh builds from bluesky-social/atproto, and
@@ -11,6 +12,10 @@
 # commit pinned there. PDS_IMPL=alpha runs the published
 # ghcr.io/bluesky-social/atproto:pds-spaces-alpha image; the harness checks
 # it as the reference PDS, apart from where the alpha answers differently.
+# PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-ab828c8
+# unless LOCUS_IMAGE names another, set up unattended on first start; the
+# harness checks it as the reference PDS, strictly, apart from where it
+# answers differently.
 #
 # Everything runs on a private Docker network with no host ports. The PDS
 # resolves DIDs through a mock PLC directory inside the harness, never the
@@ -33,7 +38,9 @@ NGINX=nginx:1.27-alpine
 # The PDS wants a hostname with at least two segments; it gets one as a
 # network alias.
 PDS_HOST=pds.interop.test
-CLIENT_HOST=client.interop.test
+# The client host: OAuth client metadata and the stand-in apps. CLIENT_HOST
+# names another, for a PDS that refuses a client_id under .test.
+CLIENT_HOST=${CLIENT_HOST:-client.interop.test}
 BACKEND=umbrae-interop-pds-backend
 here=$(cd "$(dirname "$0")/.." && pwd)
 case "$PDS_IMPL" in
@@ -48,8 +55,11 @@ crates)
 	pin=$(sed -n 's/^PIN=//p' "$here/scripts/build-atproto-pds.sh")
 	IMAGE=atproto-pds:interop-$(printf '%.10s' "$pin")
 	;;
+locus)
+	IMAGE=${LOCUS_IMAGE:-aurora-locus:spaces-ab828c8}
+	;;
 *)
-	echo "PDS_IMPL must be reference, crates or alpha"
+	echo "PDS_IMPL must be reference, crates, alpha or locus"
 	exit 2
 	;;
 esac
@@ -58,7 +68,8 @@ tmp=$(mktemp -d)
 ADMIN_PW=$(openssl rand -hex 16)
 
 cleanup() {
-	docker rm -f "$PDS" "$HARNESS" "$CLIENT" >/dev/null 2>&1
+	# -v: Aurora-Locus keeps its data, master key included, in a volume.
+	docker rm -fv "$PDS" "$HARNESS" "$CLIENT" >/dev/null 2>&1
 	docker network rm "$NET" >/dev/null 2>&1
 	return 0
 }
@@ -120,6 +131,9 @@ docker network create "$NET" >/dev/null || exit 1
 if [ "$PDS_IMPL" = crates ]; then
 	echo "== atproto-pds $IMAGE, built from $pin"
 	front_alias="--network-alias $PDS_HOST"
+elif [ "$PDS_IMPL" = locus ]; then
+	echo "== Aurora-Locus $IMAGE $(docker image inspect --format '{{.Id}}' "$IMAGE")"
+	front_alias=
 else
 	echo "== image $(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")"
 	front_alias=
@@ -153,6 +167,28 @@ if [ "$PDS_IMPL" = crates ]; then
 		-e PDS_TRUSTED_PROXY_HOPS=1 \
 		-e RUST_LOG=info \
 		"$IMAGE" >/dev/null || { cleanup; exit 1; }
+elif [ "$PDS_IMPL" = locus ]; then
+	# Plain HTTP on port 3000; its master key is made in /data on first
+	# start. It ignores PDS_DEV_MODE for a hostname it doesn't count as
+	# local, so: no crawlers (it would ask bsky.network), and no SSRF
+	# protection, so it can fetch client metadata from the client host on
+	# this private network.
+	docker run -d --name "$PDS" --network "$NET" --network-alias "$PDS_HOST" \
+		-e PDS_CRAWLERS= \
+		-e PDS_DISABLE_SSRF_PROTECTION=true \
+		-v "$tmp/ca.pem":/certs/ca.pem:ro \
+		-e SSL_CERT_FILE=/certs/ca.pem \
+		-e LOCUS_SETUP_AUTO=true \
+		-e LOCUS_SETUP_KEYS_BACKUP_ACKNOWLEDGED=true \
+		-e LOCUS_SETUP_PROXY=other \
+		-e PDS_HOSTNAME="$PDS_HOST" \
+		-e PDS_SERVICE_HANDLE_DOMAINS=.test \
+		-e PDS_DEV_MODE=true \
+		-e PDS_INVITE_REQUIRED=false \
+		-e PDS_RATE_LIMITS_ENABLED=false \
+		-e PDS_DID_PLC_URL="http://$HARNESS:2582" \
+		-e PDS_ADMIN_PASSWORD="$ADMIN_PW" \
+		"$IMAGE" >/dev/null || { cleanup; exit 1; }
 else
 	docker run -d --name "$PDS" --network "$NET" --network-alias "$PDS_HOST" \
 		-v "$tmp/ca.pem":/interop-ca.pem:ro \
@@ -184,6 +220,7 @@ docker run --rm --name "$HARNESS" --network "$NET" \
 	-e PDS_URL="http://$PDS_HOST:3000" \
 	-e PDS_IMPL="$PDS_IMPL" \
 	-e ADMIN_PW="$ADMIN_PW" \
+	-e CLIENT_HOST="$CLIENT_HOST" \
 	"$RUST" cargo run --locked -q -p umbrae-interop
 status=$?
 

@@ -34,8 +34,6 @@ use umbrae_sync::{
 const SKEY: &str = "3mbbbbbbbbbb5";
 const CREATED: &str = "2025-01-14T10:00:00.000Z";
 const NOTIFY_BIND: &str = "0.0.0.0:2583";
-/// Served by the TLS front end, which proxies `/xrpc/` to [`NOTIFY_BIND`].
-const NOTIFY_ENDPOINT: &str = "https://client.interop.test";
 
 /// Run a future whose I/O is all blocking, so it's ready on first poll.
 pub(crate) fn block_on<F: Future>(f: F) -> F::Output {
@@ -338,7 +336,7 @@ pub(crate) fn run(
     let token = notify::new_token();
     inbox.lock().unwrap().token = Some(token.clone());
     let reg = Notify {
-        endpoint: NOTIFY_ENDPOINT.into(),
+        endpoint: crate::client_url(),
         token: token.clone(),
     };
     let d = delegation(pds, &space_str, bob)?;

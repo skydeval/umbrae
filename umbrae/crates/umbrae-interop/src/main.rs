@@ -2,10 +2,11 @@
 //! reference spaces PDS (bluesky-social/atproto at the commit
 //! `scripts/build-reference-pds.sh` pins, the spaces beta) or, with
 //! `PDS_IMPL=crates`, against atproto-crates' `atproto-pds`. `PDS_IMPL=alpha`
-//! runs the reference PDS's spaces alpha image.
+//! runs the reference PDS's spaces alpha image, and `PDS_IMPL=locus` an
+//! Aurora-Locus image.
 //! Where the two answer differently, [`DIFFERENCES`] says so, and
 //! [`ALPHA_DIFFERENCES`] where the alpha does; they're the only places an
-//! assertion forks.
+//! assertion forks. Aurora-Locus is held to the reference PDS's answers.
 //!
 //! It serves a mock PLC directory for the PDS, creates accounts, sets up a
 //! memberspace with a member who writes, and then syncs that member's repo
@@ -107,16 +108,32 @@ const TAKEDOWN_NOTIFY: &str = "notifications while a space's authority is taken 
 const IMPORT_MEMBERS: &str = "member records in an archive given to importRepo";
 
 /// Whether `got` is `want`, or its counterpart in [`DIFFERENCES`].
+///
+/// Against Aurora-Locus it's strict: `got` must be the reference PDS's
+/// answer, `want` or the reference side of a [`DIFFERENCES`] row whose
+/// atproto-pds side is `want`. atproto-pds's answers don't count. (No
+/// Aurora-Locus difference is documented; one would get its own table, as
+/// the alpha's has.)
 fn same_answer(want: &str, got: &str) -> bool {
-    got == want
-        || DIFFERENCES
+    if got == want {
+        return true;
+    }
+    if locus_pds() {
+        let reference = DIFFERENCES
             .iter()
-            .any(|(_, r, c)| (*r == want && *c == got) || (*c == want && *r == got))
+            .find(|(_, _, c)| *c == want)
+            .map_or(want, |(_, r, _)| *r);
+        return got == reference;
+    }
+    DIFFERENCES
+        .iter()
+        .any(|(_, r, c)| (*r == want && *c == got) || (*c == want && *r == got))
 }
 
 /// The answer the PDS under test gives at `row`, a difference listed in
 /// [`DIFFERENCES`] or [`ALPHA_DIFFERENCES`]: atproto-pds's or the alpha's
-/// where its table lists the row, and the reference PDS's otherwise.
+/// where its table lists the row, and the reference PDS's otherwise
+/// (Aurora-Locus included).
 fn answer_for(row: &str) -> &'static str {
     let find = |table: &'static [(&'static str, &'static str, &'static str)]| {
         table.iter().find(|(w, _, _)| *w == row)
@@ -145,6 +162,20 @@ fn crates_pds() -> bool {
 /// Whether the PDS under test is the reference PDS's spaces alpha.
 fn alpha_pds() -> bool {
     std::env::var("PDS_IMPL").as_deref() == Ok("alpha")
+}
+
+/// The client host's URL, `https://` and `CLIENT_HOST` (by default
+/// `client.interop.test`): OAuth client metadata, the stand-in apps'
+/// service endpoints and notification endpoints.
+fn client_url() -> String {
+    let host = std::env::var("CLIENT_HOST").unwrap_or_else(|_| "client.interop.test".into());
+    format!("https://{host}")
+}
+
+/// Whether the PDS under test is Aurora-Locus. It's checked as the
+/// reference PDS, strictly (see [`same_answer`]).
+fn locus_pds() -> bool {
+    std::env::var("PDS_IMPL").as_deref() == Ok("locus")
 }
 
 struct Resp {
@@ -398,6 +429,8 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
         "atproto-pds"
     } else if alpha_pds() {
         "reference, spaces alpha"
+    } else if locus_pds() {
+        "Aurora-Locus"
     } else {
         "reference"
     };
@@ -620,9 +653,20 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     report.check(
         "listWriters accepts our credential signature and lists Bob",
         if writer_data.len() == 32 {
-            Ok(format!("repoRev {}", bob_entry.unwrap()["repoRev"]))
+            Ok(format!(
+                "repoRev {}",
+                bob_entry.as_ref().unwrap()["repoRev"]
+            ))
         } else {
             Err(format!("{writers}"))
+        },
+    );
+    let bob_type = bob_entry.as_ref().map(|w| w["$type"].clone());
+    report.check(
+        "listWriters types its entries com.atproto.space.defs#repoWrite",
+        match bob_type {
+            Some(t) if t == "com.atproto.space.defs#repoWrite" => Ok("ok".into()),
+            t => Err(format!("Bob's entry has $type {t:?}")),
         },
     );
 

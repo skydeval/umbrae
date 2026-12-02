@@ -33,7 +33,6 @@ use umbrae_lexicons::{
     LABELER_PROFILE, LABELER_REASONS, SELF_RKEY,
 };
 
-const CLIENT_HOST: &str = "https://client.interop.test";
 const CREATED: &str = "2025-01-13T10:00:00.000Z";
 /// The old label key's retirement: after the first label, before the rest.
 const RETIRED: &str = "2025-01-13T10:30:00.000Z";
@@ -66,14 +65,14 @@ impl Client {
         let key = SigningKey::random(&mut OsRng);
         let point = key.verifying_key().to_encoded_point(false);
         let (x, y) = (point.x().ok_or("no x")?, point.y().ok_or("no y")?);
-        let id = format!("{CLIENT_HOST}/{name}.json");
+        let id = format!("{}/{name}.json", crate::client_url());
         let metadata = json!({
             "client_id": id,
             "client_name": format!("interop {name}"),
             "application_type": "web",
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
-            "redirect_uris": [format!("{CLIENT_HOST}/{name}/callback")],
+            "redirect_uris": [format!("{}/{name}/callback", crate::client_url())],
             "scope": "atproto",
             "token_endpoint_auth_method": "private_key_jwt",
             "token_endpoint_auth_signing_alg": "ES256",

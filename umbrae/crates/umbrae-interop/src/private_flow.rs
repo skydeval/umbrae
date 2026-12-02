@@ -58,8 +58,6 @@ use umbrae_sync::{check, Checked};
 /// The serving app, registered in the mock PLC.
 const APP_DID: &str = "did:plc:privateappaaaaaaaaaaaaaa";
 const APP_SERVICE: &str = "umbrae_app";
-/// The TLS front end, which proxies `/xrpc/` to the harness.
-const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const TOKEN: &str = "private-notify-token-0123456789abcdef";
 const CREATED: &str = "2025-01-27T12:00:00.000Z";
@@ -498,7 +496,7 @@ fn app_sync(
         "credentialKey": didkey::format_p256(&key.verifying_key().into()),
         "clientAttestation": client.attest(space.authority()) });
     if register {
-        body["notify"] = json!({ "endpoint": HOST, "token": TOKEN });
+        body["notify"] = json!({ "endpoint": crate::client_url(), "token": TOKEN });
     }
     let r = pds.post("com.atproto.space.authorizeSpaceSync", &body, &vec![])?;
     let credential = r.ok("the app's authorizeSpaceSync")?.json()["credential"]
@@ -1144,7 +1142,7 @@ pub(crate) fn run(
         APP_DID,
         json!({ "type": "plc_operation", "verificationMethods": {}, "rotationKeys": [],
             "alsoKnownAs": [], "prev": null,
-            "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": HOST } } }),
+            "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": crate::client_url() } } }),
     );
     let alice = create_account(pds, "pvalice")?;
     let bob = create_account(pds, "pvbob")?;

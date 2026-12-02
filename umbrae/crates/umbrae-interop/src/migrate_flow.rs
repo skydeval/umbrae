@@ -29,6 +29,7 @@ fn export(
     pds: &Pds,
     space: &SpaceRef,
     owner: &Account,
+    when: &str,
 ) -> Result<(Commit, Vec<ArchivedRecord>), String> {
     let r = pds
         .get(
@@ -36,8 +37,8 @@ fn export(
             &[("space", &space.to_string()), ("repo", &owner.did)],
             &owner.auth(),
         )?
-        .ok("getRepo import")?;
-    read_repo_archive(&r.body).map_err(|e| format!("archive: {e}"))
+        .ok(&format!("getRepo {when}"))?;
+    read_repo_archive(&r.body).map_err(|e| format!("getRepo {when}: archive: {e}"))
 }
 
 fn state(space: &SpaceRef, records: &[ArchivedRecord]) -> SpaceState {
@@ -82,7 +83,16 @@ pub(crate) fn run(pds: &Pds, report: &mut Report) -> Result<(), String> {
     .ok("createRecord import")?;
 
     // The export, and the same archive with a member record added.
-    let (commit, records) = export(pds, &space, &owner)?;
+    let (commit, records) = match export(pds, &space, &owner, "before the import") {
+        Ok(x) => x,
+        Err(e) => {
+            report.check(
+                "import: the owner exports its own group repo with getRepo",
+                Err(e),
+            );
+            return Ok(());
+        }
+    };
     let ctx = umbrae_flow_ctx();
     let before = state(&space, &records);
     let member_rkey = did_to_record_key(&member.did);
@@ -126,7 +136,16 @@ pub(crate) fn run(pds: &Pds, report: &mut Report) -> Result<(), String> {
         &owner.auth(),
     )?;
     let imported = r.status;
-    let (_, after) = export(pds, &space, &owner)?;
+    let after = match export(pds, &space, &owner, "after the import") {
+        Ok((_, after)) => after,
+        Err(e) => {
+            report.check(
+                "import: after importRepo, the owner's repo reads back as a valid archive",
+                Err(format!("import HTTP {imported}; {e}")),
+            );
+            return Ok(());
+        }
+    };
     let after_state = state(&space, &after);
     let has = |records: &[ArchivedRecord], collection: &str, rkey: &str| {
         records

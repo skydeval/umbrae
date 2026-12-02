@@ -65,8 +65,6 @@ const APP_DID: &str = "did:plc:managerappaaaaaaaaaaaaaa";
 /// The lookalike's app, which says yes to everything.
 const OTHER_DID: &str = "did:plc:lookalikeappaaaaaaaaaaaa";
 const APP_SERVICE: &str = "umbrae_app";
-/// The TLS front end, which proxies `/xrpc/` to the harness.
-const HOST: &str = "https://client.interop.test";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
 const KEY: &str = "art";
 const TOKEN: &str = "community-notify-token-0123456789abcdef";
@@ -283,7 +281,7 @@ fn app_authorize(
         body["clientAttestation"] = json!(a);
     }
     if register {
-        body["notify"] = json!({ "endpoint": HOST, "token": TOKEN });
+        body["notify"] = json!({ "endpoint": crate::client_url(), "token": TOKEN });
     }
     let r = pds.post("com.atproto.space.authorizeSpaceSync", &body, &vec![])?;
     Ok((r, key))
@@ -615,7 +613,7 @@ pub(crate) fn run(
                 "verificationMethods": {},
                 "rotationKeys": [],
                 "alsoKnownAs": [],
-                "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": HOST } },
+                "services": { APP_SERVICE: { "type": "UmbraeManagingApp", "endpoint": crate::client_url() } },
                 "prev": null,
             }),
         );

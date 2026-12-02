@@ -147,8 +147,15 @@ pub(crate) fn read_space(
         .as_array()
         .map(|a| {
             // Removed repos are listed too, as repoRemoved: they aren't writers.
+            // Aurora-Locus types the entries listWriters#repoWrite; the
+            // check "listWriters types its entries ..." fails on that, and
+            // this read goes on, so the rest of the run still says something.
             a.iter()
-                .filter(|r| r["$type"] == "com.atproto.space.defs#repoWrite")
+                .filter(|r| {
+                    r["$type"] == "com.atproto.space.defs#repoWrite"
+                        || (crate::locus_pds()
+                            && r["$type"] == "com.atproto.space.listWriters#repoWrite")
+                })
                 .filter_map(|r| r["repo"].as_str().map(str::to_owned))
                 .collect()
         })
