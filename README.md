@@ -54,6 +54,7 @@ From `umbrae/`:
 
 - `sh scripts/ci.sh`: formatting, clippy and tests.
 - `sh scripts/interop.sh`: the interop run against the reference spaces PDS, bluesky-social/atproto at `209184efa7` (the spaces beta), as an image `sh scripts/build-reference-pds.sh` builds. `PDS_IMPL=crates` runs it against atproto-pds instead, `PDS_IMPL=alpha` against the reference PDS's spaces alpha image, `PDS_IMPL=locus` against an Aurora-Locus image (`aurora-locus:spaces-98c40bf`, or `LOCUS_IMAGE`), and `PDS_IMPL=published` against the production PDS image `ghcr.io/bluesky-social/pds:0.4`, pinned by digest. It needs Docker.
+- `TWO_PDS=1 sh scripts/interop.sh`: the two-PDS run. A second PDS, `pds2.interop.test`, joins the first on the same network, mock PLC and CA, both behind the TLS front end so they reach each other over HTTPS. `PDS2_IMPL` picks its implementation (by default `PDS_IMPL`'s), so pairs can be mixed, for example `TWO_PDS=1 PDS_IMPL=reference PDS2_IMPL=crates`. It runs only the flows that need two hosts: a group whose writer is on the other PDS, a private account whose approved follower replies from the other PDS, and an account with spaces and blobs moving from the first PDS to the second, with an app on `umbrae-sync` following it. The second PDS's log is kept in `interop-pds2.log`.
 
 ## Versioning
 

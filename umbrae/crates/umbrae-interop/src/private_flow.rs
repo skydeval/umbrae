@@ -56,10 +56,10 @@ use umbrae_lexicons::{
 use umbrae_sync::{check, Checked};
 
 /// The serving app, registered in the mock PLC.
-const APP_DID: &str = "did:plc:privateappaaaaaaaaaaaaaa";
-const APP_SERVICE: &str = "umbrae_app";
+pub(crate) const APP_DID: &str = "did:plc:privateappaaaaaaaaaaaaaa";
+pub(crate) const APP_SERVICE: &str = "umbrae_app";
 const CHECK: &str = "com.atproto.managedspace.checkAccess";
-const TOKEN: &str = "private-notify-token-0123456789abcdef";
+pub(crate) const TOKEN: &str = "private-notify-token-0123456789abcdef";
 const CREATED: &str = "2025-01-27T12:00:00.000Z";
 /// A public follow, as the app's public-graph index reads it.
 const BSKY_FOLLOW: &str = "app.bsky.graph.follow";
@@ -67,26 +67,26 @@ const PNG_1X1: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 #[derive(Debug, Clone)]
-struct Call {
+pub(crate) struct Call {
     space: String,
-    repo: Option<String>,
+    pub(crate) repo: Option<String>,
     client_id: Option<String>,
-    iss: String,
-    answer: (bool, bool),
+    pub(crate) iss: String,
+    pub(crate) answer: (bool, bool),
 }
 
 /// Alice's approved followers, as the app derived them from its last sync
 /// ([`learn_approvals`]). Never set by hand.
 static ALLOWED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// Alice's rules, as the app read them from her space.
-static RULES: Mutex<Option<Rules>> = Mutex::new(None);
+pub(crate) static RULES: Mutex<Option<Rules>> = Mutex::new(None);
 static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
-static APP_CLIENT: Mutex<String> = Mutex::new(String::new());
+pub(crate) static APP_CLIENT: Mutex<String> = Mutex::new(String::new());
 static NOTES: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 /// When set, the app doesn't answer.
 static DOWN: AtomicBool = AtomicBool::new(false);
 
-fn app() -> String {
+pub(crate) fn app() -> String {
     format!("{APP_DID}#{APP_SERVICE}")
 }
 
@@ -304,11 +304,11 @@ pub(crate) fn handle(
     Some((200, json!({ "read": read, "write": write })))
 }
 
-fn ncalls() -> usize {
+pub(crate) fn ncalls() -> usize {
     CALLS.lock().unwrap().len()
 }
 
-fn calls_since(n: usize) -> Vec<Call> {
+pub(crate) fn calls_since(n: usize) -> Vec<Call> {
     CALLS.lock().unwrap()[n..].to_vec()
 }
 
@@ -316,7 +316,7 @@ fn settle() {
     std::thread::sleep(Duration::from_millis(2500));
 }
 
-fn show(r: &Resp) -> String {
+pub(crate) fn show(r: &Resp) -> String {
     format!("HTTP {} {}", r.status, String::from_utf8_lossy(&r.body))
 }
 
@@ -365,7 +365,7 @@ fn pub_create(
         .json())
 }
 
-fn space_writes(
+pub(crate) fn space_writes(
     pds: &Pds,
     who: &Account,
     space: &SpaceRef,
@@ -379,7 +379,7 @@ fn space_writes(
     pds.post("com.atproto.space.applyWrites", &body, &who.auth())
 }
 
-fn screate(coll: &str, rkey: &str, value: &Value) -> Value {
+pub(crate) fn screate(coll: &str, rkey: &str, value: &Value) -> Value {
     json!({ "$type": "com.atproto.space.applyWrites#create", "collection": coll, "rkey": rkey, "value": value })
 }
 
@@ -518,7 +518,7 @@ fn own_delegation_sync(pds: &Pds, space: &SpaceRef, who: &Account) -> Result<Res
     )
 }
 
-fn has(s: &Synced, did: &str, coll: &str, rkey: &str) -> Option<Cid> {
+pub(crate) fn has(s: &Synced, did: &str, coll: &str, rkey: &str) -> Option<Cid> {
     s.repos
         .get(did)
         .and_then(|rs| rs.iter().find(|r| r.collection == coll && r.rkey == rkey))
@@ -526,7 +526,7 @@ fn has(s: &Synced, did: &str, coll: &str, rkey: &str) -> Option<Cid> {
 }
 
 /// Every synced record with its URI and what `umbrae-sync` makes of it.
-fn checked(space: &SpaceRef, s: &Synced) -> Vec<(SpaceRecordUri, Checked)> {
+pub(crate) fn checked(space: &SpaceRef, s: &Synced) -> Vec<(SpaceRecordUri, Checked)> {
     let mut out = Vec::new();
     for (did, records) in &s.repos {
         for r in records {
@@ -541,7 +541,7 @@ fn checked(space: &SpaceRef, s: &Synced) -> Vec<(SpaceRecordUri, Checked)> {
 
 /// The records the app shows now: valid, counting under the rules, and
 /// never the rules or approvals, which are for the owner and the app.
-fn shown(space: &SpaceRef, s: &Synced) -> BTreeSet<SpaceRecordUri> {
+pub(crate) fn shown(space: &SpaceRef, s: &Synced) -> BTreeSet<SpaceRecordUri> {
     let rules = RULES.lock().unwrap().clone();
     checked(space, s)
         .into_iter()
@@ -559,7 +559,7 @@ fn shown(space: &SpaceRef, s: &Synced) -> BTreeSet<SpaceRecordUri> {
 /// `approved_followers_since` and the unfollows it recorded. A record gone
 /// from the sync loses its sighting, so one that comes back is seen afresh.
 /// The app drops a request once its account is approved.
-fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
+pub(crate) fn learn_approvals(space: &SpaceRef, s: &Synced) -> BTreeSet<String> {
     let records: Vec<(SpaceRecordUri, DMap)> = s
         .repos
         .iter()
@@ -777,7 +777,7 @@ fn index_public(pds: &Pds, dids: &[&str]) -> Result<(), String> {
 
 /// The rules again, from one of the app's syncs of the space. A record that
 /// fails validation shows the account to the owner alone.
-fn learn_rules(space: &SpaceRef, s: &Synced) {
+pub(crate) fn learn_rules(space: &SpaceRef, s: &Synced) {
     let rules = s
         .repos
         .get(space.authority())
@@ -1126,7 +1126,7 @@ fn writes_noted(n: usize, repo: &str) -> usize {
     count()
 }
 
-fn approval(subject: &str) -> Value {
+pub(crate) fn approval(subject: &str) -> Value {
     json!({ "$type": PRIVATE_APPROVAL, "subject": subject, "createdAt": CREATED })
 }
 

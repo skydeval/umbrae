@@ -25,6 +25,10 @@
 //! private account against a stand-in serving app, and `label_space_flow`
 //! in-space labels and takedowns.
 //!
+//! With `TWO_PDS=1` it runs `two_pds_flow` instead, against two PDSes
+//! sharing the mock PLC: `PDS_URL` of `PDS_IMPL` and `PDS2_URL` of
+//! `PDS2_IMPL`.
+//!
 //! Run by `scripts/interop.sh`, which needs Docker; never against a public
 //! service.
 
@@ -37,6 +41,7 @@ mod plc;
 mod prism_mode;
 mod private_flow;
 mod sync_flow;
+mod two_pds_flow;
 mod umbrae_flow;
 
 use p256::ecdsa::SigningKey;
@@ -149,6 +154,12 @@ fn same_answer(want: &str, got: &str) -> bool {
 /// where its table lists the row, and the reference PDS's otherwise
 /// (Aurora-Locus included).
 fn answer_for(row: &str) -> &'static str {
+    answer_for_impl(row, &std::env::var("PDS_IMPL").unwrap_or_default())
+}
+
+/// [`answer_for`] for a PDS of implementation `which` (a `PDS_IMPL`
+/// value), for runs with more than one PDS.
+fn answer_for_impl(row: &str, which: &str) -> &'static str {
     let find = |table: &'static [(&'static str, &'static str, &'static str)]| {
         table.iter().find(|(w, _, _)| *w == row)
     };
@@ -158,16 +169,12 @@ fn answer_for(row: &str) -> &'static str {
         .or_else(|| find(PUBLISHED_DIFFERENCES))
         .map(|(_, r, _)| *r)
         .unwrap_or_else(|| panic!("{row} is not a listed difference"));
-    let table = if crates_pds() {
-        DIFFERENCES
-    } else if alpha_pds() {
-        ALPHA_DIFFERENCES
-    } else if locus_pds() {
-        LOCUS_DIFFERENCES
-    } else if published_pds() {
-        PUBLISHED_DIFFERENCES
-    } else {
-        return reference;
+    let table = match which {
+        "crates" => DIFFERENCES,
+        "alpha" => ALPHA_DIFFERENCES,
+        "locus" => LOCUS_DIFFERENCES,
+        "published" => PUBLISHED_DIFFERENCES,
+        _ => return reference,
     };
     find(table).map_or(reference, |(_, _, other)| *other)
 }
@@ -430,7 +437,18 @@ fn main() {
         return;
     }
     let mut report = Report::default();
-    let result = run(&pds, &dir, &mut report);
+    let result = if std::env::var("TWO_PDS").as_deref() == Ok("1") {
+        let pds2 = Pds {
+            url: std::env::var("PDS2_URL")
+                .unwrap_or_else(|_| "http://pds2.interop.test:3000".into()),
+            agent: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(30))
+                .build(),
+        };
+        two_pds_flow::run(&pds, &pds2, &dir, &mut report)
+    } else {
+        run(&pds, &dir, &mut report)
+    };
     println!();
     let failed = report.failed();
     match result {

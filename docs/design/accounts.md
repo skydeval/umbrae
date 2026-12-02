@@ -103,6 +103,7 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 - `allowedApps` moves with the policy, and the member list stays empty.
 - **Policy and member records** come from the space's configuration, not from the archive, on the reference PDS: `importRepo` drops them, and the new host publishes them again in the owner's repo, as the policy says (see [Moving to another PDS](clients-and-apps.md#moving-to-another-pds)).
 - **Blobs:** they're copied after the repos are imported, so the imported records already reference them.
+- **Known limit, members left on the old host:** while the moved account still exists, deactivated, on its old host, that host routes its own users' writes in the account's spaces to the deactivated copy, and never tells the new host. Seen on the reference PDS, atproto-pds and Aurora-Locus. Their posts reach apps only at the next full fetch. A serving app runs one daily, but atproto-pds and Aurora-Locus also refuse that fetch at the old host. Deleting the old account ends it: from then on the old host notifies the new one. So the moving client deletes the old account once the move is checked, and apps keep the daily full fetch.
 
 ### The block space after a move
 
