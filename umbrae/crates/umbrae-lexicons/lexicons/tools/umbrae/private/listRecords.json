@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "A private account's own records in one collection, newest first, for a viewer who passes its rules. Nothing for anyone else, except that a caller with a block either way between it and the account gets BlockedByActor or BlockedActor, as app.bsky.feed.getAuthorFeed answers, a hidden block included. Values have the references the viewer can't follow removed, as tools.umbrae.private.getRecords#record says; a record whose required reference goes is left out. Served and authenticated as tools.umbrae.private.getRecords.",
+      "description": "A private account's own records in one collection, newest first by sortAt (the earlier of createdAt and the app's first sighting; first sighting for a record without createdAt), then uri, for a viewer who passes its rules. Nothing for anyone else, except that a caller with a block either way between it and the account gets BlockedByActor or BlockedActor, as app.bsky.feed.getAuthorFeed answers, a hidden block included. Values have the references the viewer can't follow removed, as tools.umbrae.private.getRecords#record says; a record whose required reference goes is left out. Served and authenticated as tools.umbrae.private.getRecords.",
       "parameters": {
         "type": "params",
         "required": [
