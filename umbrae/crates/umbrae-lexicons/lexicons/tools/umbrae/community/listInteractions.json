@@ -1,0 +1,81 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.listInteractions",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Replies, likes, reposts and quotes of one community post, newest first by sortAt, then uri. Replies are the direct, visible ones; quotes the subject's postgate detaches are left out. Replies and quotes come as postViews, likes and reposts as records. Replies and quotes hidden only by a block between the viewer and their author come back in blocked, for the page's range; likes and reposts by such authors are left out. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "subject"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "The post's at:space URI."
+          },
+          "collection": {
+            "type": "string",
+            "format": "nsid",
+            "description": "Only interactions in this collection: tools.umbrae.post (replies and quotes), tools.umbrae.like or tools.umbrae.repost. A filter only narrows: one nothing matches gives an empty page."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "records"
+          ],
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "refs": [
+                  "tools.umbrae.community.defs#postView",
+                  "tools.umbrae.private.getRecords#record"
+                ]
+              }
+            },
+            "blocked": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.community.defs#blockedPost"
+              },
+              "description": "The block notices for this page: replies and quotes in the page's range that records leaves out because of a block between the viewer and their author. Absent means none."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound",
+          "description": "Missing, or not one the caller may see: the two look the same."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

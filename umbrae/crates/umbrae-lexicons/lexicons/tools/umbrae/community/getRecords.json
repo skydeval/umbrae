@@ -1,0 +1,55 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.getRecords",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Community records by URI, for bookmarks, list subscriptions, feed-generator skeletons and links. One item per URI, in order: a postView for a post; a record for anything listRecords or listInteractions serves; a blockedPost where a block between the viewer and the author is the only thing hiding a post; notFound, the URI echoed, for everything else, including a URI in a community the caller isn't a member of, one the app doesn't keep, and a string that isn't a strict at:space URI. Never a placeholder: the caller already holds the URI. URIs may be in any community this app keeps; each is decided on its own. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "uris"
+        ],
+        "properties": {
+          "uris": {
+            "type": "array",
+            "maxLength": 25,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "records"
+          ],
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "refs": [
+                  "tools.umbrae.community.defs#postView",
+                  "tools.umbrae.private.getRecords#record",
+                  "tools.umbrae.private.getRecords#notFound",
+                  "tools.umbrae.community.defs#blockedPost"
+                ]
+              },
+              "description": "One per URI asked for, in order."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

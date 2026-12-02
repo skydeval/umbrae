@@ -36,9 +36,9 @@ mod validate;
 pub use credential::{authorize, authorize_with_clock, Authorize, Credential, Notify};
 pub use error::{SyncError, XrpcName};
 pub use sync::{
-    fetch_ops, fetch_repo, host_changed, list_records, list_writers, missing_space, sync_space,
-    MissingSpace, Op, RepoChange, RepoCursor, SpaceCursor, SyncedRecord, Writer, Writers,
-    MISSING_AFTER_MOVE,
+    fetch_ops, fetch_repo, handoff_status, host_changed, list_records, list_writers, missing_space,
+    sync_space, MissingSpace, Op, RepoChange, RepoCursor, SpaceCursor, SyncedRecord, Writer,
+    Writers, MISSING_AFTER_MOVE,
 };
 pub use transport::{
     Directory, Identity, Method, Request, ResolveError, Response, Transport, TransportError,

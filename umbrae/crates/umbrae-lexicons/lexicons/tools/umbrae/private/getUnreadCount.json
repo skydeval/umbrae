@@ -19,7 +19,13 @@
             }
           }
         }
-      }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
     }
   }
 }

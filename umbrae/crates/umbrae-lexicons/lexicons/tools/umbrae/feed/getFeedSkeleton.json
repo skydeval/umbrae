@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "A hidden feed generator's skeleton, as app.bsky.feed.getFeedSkeleton for public feeds. Served by the generator's service, with atproto service auth (iss the viewer, aud the service, lxm this method); clients call through their PDS with atproto-proxy set to the generator's service. The service answers only if the viewer may see the generator record, and lists only posts the viewer may see: hidden posts of the same audience, or public posts. It honors each author's public app.bsky.actor.contentVisibilityDeclaration. Ranking is the service's own. Clients hydrate the posts through their serving app, or a community's app, by URI.",
+      "description": "A hidden feed generator's skeleton, as app.bsky.feed.getFeedSkeleton for public feeds. Served by the generator's service, with atproto service auth (iss the viewer, aud the service, lxm this method); clients call through their PDS with atproto-proxy set to the generator's service. The service answers only if the viewer may see the generator record, and lists only posts the viewer may see: hidden posts of the same audience, or public posts. It honors each author's public app.bsky.actor.contentVisibilityDeclaration. Ranking is the service's own. Clients hydrate the posts by URI: community posts with tools.umbrae.community.getRecords at the community's app, others through their serving app.",
       "parameters": {
         "type": "params",
         "required": [
@@ -51,6 +51,10 @@
         {
           "name": "UnknownFeed",
           "description": "No such generator, or not one the viewer may see. The same answer for both."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     },

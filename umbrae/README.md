@@ -11,9 +11,9 @@ Umbrae isn't a server. It's lexicons, rules and protocol code that clients, PDSe
 
 | Crate | Docs | What |
 |---|---|---|
-| [`umbrae-core`](https://crates.io/crates/umbrae-core) | [docs.rs](https://docs.rs/umbrae-core) | atproto spaces primitives, with no I/O: space URIs, DRISL and CIDs, commits and LtHash, STAR archives, KEM secrets, HTTP message signatures and MACs, credentials and delegation tokens, `space:` OAuth scopes, the baseline policies |
+| [`umbrae-core`](https://crates.io/crates/umbrae-core) | [docs.rs](https://docs.rs/umbrae-core) | atproto spaces primitives, with no I/O: space URIs, DRISL and CIDs, commits and LtHash, STAR archives, KEM secrets, HTTP message signatures and MACs, credentials and delegation tokens, sealed paging cursors, `space:` OAuth scopes, the baseline policies |
 | [`umbrae-lexicons`](https://crates.io/crates/umbrae-lexicons) | [docs.rs](https://docs.rs/umbrae-lexicons) | the `tools.umbrae.*` lexicons, and validation for every record type |
-| [`umbrae`](https://crates.io/crates/umbrae) | [docs.rs](https://docs.rs/umbrae) | the rules: which space a record goes into, who may see what, and the policy each space must have |
+| [`umbrae`](https://crates.io/crates/umbrae) | [docs.rs](https://docs.rs/umbrae) | the rules: which space a record goes into, who may see what, the policy each space must have, and what an app's methods serve and take |
 | [`umbrae-sync`](https://crates.io/crates/umbrae-sync) | [docs.rs](https://docs.rs/umbrae-sync) | syncing spaces as an admitted app, over a transport the caller supplies |
 
 The design, and the rules every client, PDS and serving app follows, are in [`docs/design/`](https://github.com/skydeval/umbrae/tree/main/docs/design). Releases are listed in the [changelog](https://github.com/skydeval/umbrae/blob/main/CHANGELOG.md).

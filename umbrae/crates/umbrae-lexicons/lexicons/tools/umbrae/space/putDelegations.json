@@ -1,0 +1,121 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.putDelegations",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Hand an app delegation tokens for spaces it reads on the caller's behalf, or withdraw them. Served by any app that reads spaces by delegation (a serving app, a private account's app, a community app), at the service ref the client already holds for it, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to that ref. Per entry the app checks the entry, the kind of space and the caller, then calls com.atproto.space.authorizeSpaceSync at the space's host with the token; for a profile or block space it syncs before answering ok. One credential per space, whoever delegated: the newest wins. A failure never touches a copy the app already holds: it drops one only when the host answers SpaceDeleted, or on a withdraw by the space's authority (after the authority's host changed, a space answering SpaceNotFound stops being served at once and is dropped after 72 hours unless it answers again; a block list keeps applying until it's dropped). A client calls this after every write to its profile or block space, after joining or rejoining a community, after migrating, at callAgainBy, and for the spaces wanted lists that it would hand this app anyway. After deleting a delegated space it sends a withdraw for it to every app it handed it to. Kinds (a tools.umbrae.space by key): profile, blocks and only-me (self) from their authority; followers and groups from their authority or a reading member; everyone from its authority or an account the space admits. A community space, and any other space type, is notWanted. A community app takes only profile and blocks, and only from members of one of its communities.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "delegations"
+          ],
+          "properties": {
+            "delegations": {
+              "type": "array",
+              "maxLength": 25,
+              "items": {
+                "type": "ref",
+                "ref": "#entry"
+              },
+              "description": "Empty just polls wanted. Duplicates fold: one result per distinct space, from its first entry."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "results",
+            "wanted",
+            "callAgainBy"
+          ],
+          "properties": {
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#result"
+              },
+              "description": "One per distinct space, in input order."
+            },
+            "wanted": {
+              "type": "array",
+              "maxLength": 25,
+              "items": {
+                "type": "string"
+              },
+              "description": "Spaces this app wants a fresh token for from this caller: ones it has already held a copy of, of kinds it takes, that the caller may delegate and read now, whose credential is missing, expired or close to expiry; plus ones it answered pending or unavailable to this caller that haven't landed. Never a space the caller can't read, and never one the app has never synced. A client answers it only for spaces it would hand this app anyway."
+            },
+            "callAgainBy": {
+              "type": "string",
+              "format": "datetime",
+              "description": "When the client should call again, with tokens for what wanted lists, or empty. The client also calls after every write to a space it delegated."
+            },
+            "appClientId": {
+              "type": "string",
+              "format": "uri",
+              "description": "The app's OAuth client ID, for a space limited by allowedApps."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "description": "Exactly one of token and withdraw: true.",
+      "required": [
+        "space"
+      ],
+      "properties": {
+        "space": {
+          "type": "string",
+          "description": "The space's at:space URI."
+        },
+        "token": {
+          "type": "string",
+          "description": "The caller's delegation token for the space, from com.atproto.space.getDelegationToken."
+        },
+        "withdraw": {
+          "type": "boolean",
+          "description": "Drop the app's copy and credential. Only the space's authority may withdraw; a withdraw for a space the app doesn't hold is still withdrawn, and it cancels any entry for that space still in flight."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "space",
+        "status"
+      ],
+      "properties": {
+        "space": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "knownValues": [
+            "ok",
+            "pending",
+            "refused",
+            "invalid",
+            "notWanted",
+            "unavailable",
+            "withdrawn"
+          ],
+          "description": "ok: the app holds a fresh credential (for a profile or block space, synced). pending: still working when the app's time ran out; don't mint again until wanted lists it or callAgainBy. refused: the space's host refused (no such space, the token spent or expired, or allowedApps leaves the app out); fix the cause, then mint again. invalid: the entry is malformed, the token isn't the caller's or isn't for this space, or the caller may not delegate this kind of space; a client bug. notWanted: the app doesn't read this kind of space by delegation, or doesn't want it from this caller; stop sending it here. unavailable: a transient failure; try again later. withdrawn: a withdraw was done."
+        }
+      }
+    }
+  }
+}

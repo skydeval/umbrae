@@ -33,6 +33,10 @@
         {
           "name": "AccountNotFound",
           "description": "Not a private account this app serves."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

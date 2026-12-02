@@ -1,0 +1,66 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.getFeedPosts",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "One tools.umbrae.feed's posts: those that name it, whose author is on its current author list and a writer, where the viewer may see both the post and the feed. Newest first by sortAt, then uri. No reposts. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "feed"
+        ],
+        "properties": {
+          "feed": {
+            "type": "string",
+            "description": "The feed's at:space URI."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.community.defs#item"
+              },
+              "description": "Ordered by sortAt, then uri, both descending."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound",
+          "description": "The feed is missing, not in a community the caller belongs to, or by a creator who is no longer a writer. Never an empty page in its place."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

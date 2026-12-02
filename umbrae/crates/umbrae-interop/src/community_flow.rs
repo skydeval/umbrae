@@ -14,9 +14,15 @@
 //!
 //! Alice and Bob are writers, Dan a reader, Carol outside. Eve, a writer,
 //! makes the lookalike.
+//!
+//! The same stand-in also answers the delegation handoff,
+//! `tools.umbrae.space.putDelegations`, with the `umbrae::handoff` rules,
+//! against the PDS's `authorizeSpaceSync` ([`handoff`]).
 
 use crate::labeler_flow::Client;
-use crate::umbrae_flow::{read_space, state_of, sync, umbrae_records, Synced};
+use crate::umbrae_flow::{
+    create_space, delegation, group_policy_json, read_space, state_of, sync, umbrae_records, Synced,
+};
 use crate::{create_account, expect_refusal, Account, Pds, Report, Resp};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
@@ -32,21 +38,27 @@ use umbrae::community::{
     can_view_feed_post, can_view_list_subscription, generator_service_ok, referenced_post,
     ReferencedPost, Role,
 };
+use umbrae::handoff::{
+    check_entry, community_app_takes, delegation_kind, fold_entries, may_delegate, wanted,
+    DelegationKind, DelegationStatus, Entry, Handoff, Held as HeldSpace,
+};
 use umbrae::list::{list_action, ListAction};
 use umbrae::placement::{like_space, quote_space, reply_space, repost_space};
 use umbrae::profile::{can_view_profile, AudienceSource};
 use umbrae::space::{
-    blocks_space, check_community_policy, check_policy, community_space, managed_policy,
-    only_me_policy, only_me_space, profile_space,
+    blocks_space, check_community_policy, check_policy, community_space, group_space,
+    managed_policy, only_me_policy, only_me_space, profile_space,
 };
 use umbrae::{SpaceState, Tri, ViewContext, SPACE_TYPE};
 use umbrae_core::didkey;
 use umbrae_core::policy::{MemberAccess, Policy};
+use umbrae_core::tokens::{self, TokenKind};
 use umbrae_core::uri::{SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
     community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, BSKY_BLOCK, FEED,
     FEED_GENERATOR, LIKE, LIST, LISTITEM, LIST_SUBSCRIPTION, POST, PROFILE, REPOST, SELF_RKEY,
 };
+use umbrae_sync::{handoff_status, missing_space, MissingSpace, SyncError, XrpcName};
 
 /// The community's app, registered in the mock PLC.
 const APP_DID: &str = "did:plc:managerappaaaaaaaaaaaaaa";
@@ -459,6 +471,172 @@ fn register_blocks(
     let n = set.len();
     lists.insert(owner.did.clone(), set);
     Ok(n)
+}
+
+/// What the stand-in app holds from `tools.umbrae.space.putDelegations`:
+/// block lists and profile names by owner, and each space it holds a copy
+/// of, with its credential's expiry.
+#[derive(Default)]
+struct Handed {
+    lists: BlockLists,
+    profiles: BTreeMap<String, String>,
+    held: BTreeMap<String, i64>,
+}
+
+impl Handed {
+    fn drop_space(&mut self, space: &SpaceRef) {
+        self.held.remove(&space.to_string());
+        match delegation_kind(space) {
+            DelegationKind::Blocks => {
+                self.lists.remove(space.authority());
+            }
+            DelegationKind::Profile => {
+                self.profiles.remove(space.authority());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The app's margin for renewing a credential: longer than a credential
+/// lives, so every space it holds is due and `wanted` lists it.
+const RENEW_MARGIN: i64 = 2 * 3600;
+
+/// `putDelegations` at the stand-in app, by the `umbrae::handoff` rules: as
+/// a community app it takes profile and blocks from members; as a serving
+/// app (`serving`), every kind read by delegation. The results, and
+/// `wanted` for the caller.
+fn put_delegations(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    client: &Client,
+    st: &mut Handed,
+    caller: &Account,
+    entries: &[Entry],
+    serving: bool,
+) -> (Vec<DelegationStatus>, Vec<String>) {
+    let member = role(&caller.did).is_some();
+    let takes =
+        |k: DelegationKind| (serving && k.by_delegation()) || community_app_takes(k, member);
+    let mut results = Vec::new();
+    for e in fold_entries(entries) {
+        let status = match check_entry(&caller.did, e, takes, |_| true) {
+            Err(s) => s,
+            Ok(Handoff::Withdraw { space }) => {
+                st.drop_space(&space);
+                DelegationStatus::Withdrawn
+            }
+            Ok(Handoff::Authorize { space, token }) => {
+                authorize_handed(pds, dir, client, st, &space, &token)
+            }
+        };
+        results.push(status);
+    }
+    let spaces: Vec<SpaceRef> = st
+        .held
+        .keys()
+        .filter_map(|s| SpaceRef::parse(s).ok())
+        .collect();
+    let candidates = spaces.iter().map(|s| HeldSpace {
+        space: s,
+        caller_may_delegate: may_delegate(delegation_kind(s), &caller.did, s, false),
+        // The stand-in knows only that the owner reads its own spaces.
+        caller_may_read: caller.did == s.authority(),
+        credential_expires_at: st.held.get(&s.to_string()).copied(),
+        in_flight: false,
+    });
+    let w = wanted(candidates, crate::now(), RENEW_MARGIN);
+    (results, w)
+}
+
+/// One entry's `authorizeSpaceSync` at the space's host, with the app's
+/// attestation; a profile or block space is synced before the answer. A
+/// failure leaves what's held, except `SpaceDeleted`.
+fn authorize_handed(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    client: &Client,
+    st: &mut Handed,
+    space: &SpaceRef,
+    token: &str,
+) -> DelegationStatus {
+    let key = SigningKey::random(&mut OsRng);
+    let body = json!({ "space": space.to_string(),
+        "credentialKey": didkey::format_p256(&key.verifying_key().into()),
+        "delegationToken": token, "clientAttestation": client.attest(space.authority()) });
+    let r = match pds.post("com.atproto.space.authorizeSpaceSync", &body, &vec![]) {
+        Ok(r) => r,
+        Err(_) => return DelegationStatus::Unavailable,
+    };
+    if r.status != 200 {
+        let err = SyncError::Xrpc {
+            status: r.status,
+            error: XrpcName::new(&r.error_name()),
+        };
+        if missing_space(&err, false, 0, 0) == MissingSpace::Drop {
+            st.drop_space(space);
+        }
+        return handoff_status(&err);
+    }
+    let credential = r.json()["credential"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let exp = tokens::parse(TokenKind::Credential, &credential)
+        .map(|p| p.claims.exp)
+        .unwrap_or(0);
+    let kind = delegation_kind(space);
+    if kind.syncs_before_ok() {
+        let Ok(s) = read_space(pds, dir, space, credential, key, Some(space.authority())) else {
+            return DelegationStatus::Unavailable;
+        };
+        let owner = space.authority().to_owned();
+        if kind == DelegationKind::Blocks {
+            let recs: Vec<(SpaceRecordUri, _)> = s
+                .repos
+                .iter()
+                .flat_map(|(did, rs)| {
+                    rs.iter().filter_map(|r| {
+                        space
+                            .record(did, &r.collection, &r.rkey)
+                            .ok()
+                            .map(|u| (u, r.value.clone()))
+                    })
+                })
+                .collect();
+            let set = hidden_blocks(space, recs.iter().map(|(u, v)| (u, v)));
+            st.lists.insert(owner, set);
+        } else {
+            let name = space
+                .record(&owner, PROFILE, SELF_RKEY)
+                .ok()
+                .and_then(|u| record(space, &s, &u))
+                .and_then(|r| match r {
+                    Record::Profile(p) => p.display_name.clone(),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            st.profiles.insert(owner, name);
+        }
+    }
+    st.held.insert(space.to_string(), exp);
+    DelegationStatus::Ok
+}
+
+fn hand(space: &SpaceRef, token: &str) -> Entry {
+    Entry {
+        space: space.to_string(),
+        token: Some(token.to_owned()),
+        withdraw: None,
+    }
+}
+
+fn withdraw(space: &SpaceRef) -> Entry {
+    Entry {
+        space: space.to_string(),
+        token: None,
+        withdraw: Some(true),
+    }
 }
 
 /// The app drops a profile when its owner belongs to none of its
@@ -1434,6 +1612,243 @@ pub(crate) fn run(
             )),
             Ok((r, _)) => Err(format!("HTTP {}; calls {c:?}", r.status)),
             Err(e) => Err(e),
+        },
+    );
+
+    handoff(
+        pds,
+        dir,
+        report,
+        &app_client,
+        [&alice, &bob, &dan, &carol],
+        &a_space,
+        &a_post,
+        &p_space,
+    )
+}
+
+/// The delegation handoff, `tools.umbrae.space.putDelegations`, at the
+/// stand-in app against the PDS: Alice hands over her block space (Dan in
+/// it), Dan his profile, and Bob a group of Alice's as a member.
+#[allow(clippy::too_many_arguments)]
+fn handoff(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+    app_client: &Client,
+    [alice, bob, dan, carol]: [&Account; 4],
+    a_space: &SpaceRef,
+    a_post: &SpaceRecordUri,
+    p_space: &SpaceRef,
+) -> Result<(), String> {
+    // Alice, removed earlier, is a writer again: her post shows again.
+    ROLES
+        .lock()
+        .unwrap()
+        .insert(alice.did.clone(), Role::Writer);
+    let bl = blocks_space(&alice.did).map_err(|e| e.to_string())?;
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": bl.skey(),
+            "policy": { "$type": "com.atproto.personalspace.policy" } }),
+        &alice.auth(),
+    )?
+    .ok("createSpace alice's blocks")?;
+    pds.post(
+        "com.atproto.space.putRecord",
+        &json!({ "space": bl.to_string(), "repo": alice.did, "collection": BSKY_BLOCK,
+            "rkey": "3mbaaaaaaac3k", "record": { "$type": BSKY_BLOCK, "subject": dan.did, "createdAt": CREATED } }),
+        &alice.auth(),
+    )?
+    .ok("putRecord alice's block")?;
+    let a_state = app_state(a_space, &app_sync(pds, dir, a_space, app_client, false)?);
+    let dan_sees =
+        |st: &Handed| can_view_record(Some(&dan.did), a_post, &a_state, &Folded(&st.lists));
+    let mut st = Handed::default();
+    let mint = |space: &SpaceRef, who: &Account| delegation(pds, &space.to_string(), who);
+
+    // Alice: her block space, the same entry twice, and her community
+    // space, which the app reads with its own attestation. Carol, not a
+    // member, can't hand over hers.
+    let t1 = mint(&bl, alice)?;
+    let (r1, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        alice,
+        &[hand(&bl, &t1), withdraw(&bl), hand(a_space, "unused")],
+        false,
+    );
+    let blocked_now = !dan_sees(&st);
+    let carol_bl = blocks_space(&carol.did).map_err(|e| e.to_string())?;
+    let (rc, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        carol,
+        &[hand(&carol_bl, "unused")],
+        false,
+    );
+    report.check(
+        "handoff: Alice hands the community app her block space: ok, synced before the answer, so Dan, hidden-blocked, no longer sees her post; a second entry for the space folds; her community space is notWanted; Carol, not a member, gets notWanted",
+        match (r1.as_slice(), rc.as_slice()) {
+            ([DelegationStatus::Ok, DelegationStatus::NotWanted], [DelegationStatus::NotWanted])
+                if blocked_now && st.lists.get(&alice.did).is_some_and(|s| s.contains(&dan.did)) =>
+            {
+                Ok("ok, notWanted; notWanted".into())
+            }
+            other => Err(format!("{other:?}; blocked {blocked_now}; lists {:?}", st.lists)),
+        },
+    );
+
+    // Dan, a reader, hands over his profile.
+    let tp = mint(p_space, dan)?;
+    let (rd, dan_wanted) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        dan,
+        &[hand(p_space, &tp)],
+        false,
+    );
+    report.check(
+        "handoff: Dan, a reader, hands over his profile, limited by allowedApps to the app's client: ok, synced before the answer",
+        match (rd.as_slice(), st.profiles.get(&dan.did)) {
+            ([DelegationStatus::Ok], Some(name)) if name == "Dan again" => Ok(format!("{name:?}")),
+            other => Err(format!("{other:?}")),
+        },
+    );
+
+    // The same token again: the host refuses it, and the app keeps the list.
+    let (r2, alice_wanted) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        alice,
+        &[hand(&bl, &t1)],
+        false,
+    );
+    report.check(
+        "handoff: Alice's spent token again is refused, and the block list the app holds is untouched: Dan stays blocked",
+        match r2.as_slice() {
+            [DelegationStatus::Refused] if !dan_sees(&st) && st.held.contains_key(&bl.to_string()) => {
+                Ok("refused; still held".into())
+            }
+            other => Err(format!("{other:?}; held {:?}", st.held.keys().collect::<Vec<_>>())),
+        },
+    );
+    let a_profile = profile_space(&alice.did).map_err(|e| e.to_string())?;
+    report.check(
+        "handoff: wanted names the caller's own held spaces that are due, and nothing else: Alice's block space to her, Dan's profile to him; never Alice's profile space, which she never created",
+        if alice_wanted == [bl.to_string()]
+            && dan_wanted == [p_space.to_string()]
+            && !alice_wanted.contains(&a_profile.to_string())
+        {
+            Ok(format!("alice {alice_wanted:?}; dan {dan_wanted:?}"))
+        } else {
+            Err(format!("alice {alice_wanted:?}; dan {dan_wanted:?}"))
+        },
+    );
+
+    // Withdraws: Dan can't withdraw Alice's space; Alice can, and Dan sees
+    // her post again. A second withdraw, with nothing held, is still done.
+    let (rw_dan, _) = put_delegations(pds, dir, app_client, &mut st, dan, &[withdraw(&bl)], false);
+    let still = !dan_sees(&st);
+    let (rw, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        alice,
+        &[withdraw(&bl)],
+        false,
+    );
+    let (rw2, after) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        alice,
+        &[withdraw(&bl)],
+        false,
+    );
+    report.check(
+        "handoff: Dan's withdraw of Alice's block space is invalid and changes nothing; Alice's is withdrawn and drops the list, so Dan sees her post again; withdrawing again is still withdrawn, and wanted no longer names it",
+        match (rw_dan.as_slice(), rw.as_slice(), rw2.as_slice()) {
+            ([DelegationStatus::Invalid], [DelegationStatus::Withdrawn], [DelegationStatus::Withdrawn])
+                if still && dan_sees(&st) && !st.lists.contains_key(&alice.did) && after.is_empty() =>
+            {
+                Ok("invalid; withdrawn; withdrawn".into())
+            }
+            other => Err(format!("{other:?}; still {still}; sees {}; wanted {after:?}", dan_sees(&st))),
+        },
+    );
+
+    // A group of Alice's with Bob as a member. As a serving app the stand-in
+    // takes Bob's token for it; Carol, not a member, gets nothing held; a
+    // community app doesn't take groups at all.
+    let group = group_space(&alice.did, "3mbbbbbbbbc32").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        alice,
+        &group,
+        group_policy_json(),
+        "createSpace handoff group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": group.to_string(), "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers handoff group")?;
+    let tb = mint(&group, bob)?;
+    let (rcomm, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        bob,
+        &[hand(&group, &tb)],
+        false,
+    );
+    let (rb, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut st,
+        bob,
+        &[hand(&group, &tb)],
+        true,
+    );
+    let held_by_bob = st.held.contains_key(&group.to_string());
+    let mut sg = Handed::default();
+    let carol_token = mint(&group, carol);
+    let minted = carol_token.is_ok();
+    let tc = carol_token.unwrap_or_else(|_| "not-a-token".into());
+    let (rcar, _) = put_delegations(
+        pds,
+        dir,
+        app_client,
+        &mut sg,
+        carol,
+        &[hand(&group, &tc)],
+        true,
+    );
+    report.check(
+        "handoff: Bob's token for Alice's group, as a member: a community app answers notWanted, a serving app ok; Carol, not a member, is invalid or refused and nothing is held for her",
+        match (rcomm.as_slice(), rb.as_slice(), rcar.as_slice()) {
+            ([DelegationStatus::NotWanted], [DelegationStatus::Ok], [c])
+                if held_by_bob
+                    && matches!(c, DelegationStatus::Invalid | DelegationStatus::Refused)
+                    && sg.held.is_empty() =>
+            {
+                Ok(format!("notWanted; ok; carol {c} (token minted: {minted})"))
+            }
+            other => Err(format!("{other:?}; held {held_by_bob}; carol minted {minted}")),
         },
     );
     Ok(())

@@ -55,6 +55,10 @@
         {
           "name": "BlockedByActor",
           "description": "The account hidden-blocks the caller. Nothing is stored."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

@@ -77,6 +77,59 @@ A space type it doesn't handle, such as a list space, comes back as unknown and 
 - **Known limit:** atproto-pds returns a taken-down record's value in `listRepoOps`, so op replay can serve it for up to a day, until the next full fetch.
 - **An authority taken down at its host:** the reference PDS sends no update notifications for its spaces while the takedown or a deactivation lasts. Writers' writes are still accepted and sequenced. The first notification after the restore names the last missed update as its `prevSpaceRev`, so `Update::follows_gap` is true and the app syncs from its cursor, which catches up through `listWriters`. A registration that lapsed meanwhile gets its `registrationExpired` at that first update. atproto-pds keeps sending them.
 
+## App methods
+
+Every app that serves or manages Umbrae spaces (a serving app, a private account's app, a community app, a PDS managing its own communities) answers the same `tools.umbrae.*` methods, so clients write them once: `tools.umbrae.community.*`, `tools.umbrae.private.*`, `tools.umbrae.actor.*`, `tools.umbrae.feed.*` and `tools.umbrae.space.*`. Umbrae names an app only by a service ref the client already holds. The rules below are in the `umbrae` crate's `app` and `handoff` modules.
+
+### Calling an app
+
+- **Service auth through the caller's PDS:** the client calls its own PDS with `atproto-proxy` set to the app's service ref, and the PDS mints the service JWT: `iss` the caller, `lxm` the method, `aud` the app's DID or its ref. No other header is needed.
+- **Which ref:** the one the client already holds for that app: a community ref's `app` for `tools.umbrae.community.*`, a private account's declared `servingApp` for its methods, and the client's own serving app for its own reads.
+- **The service entry:** an app serves all of these at one entry in its DID document. `#umbrae_app` is the conventional id, which an app new to Umbrae uses; a ref names whatever id the app publishes, and clients use it as given.
+- **Transport:** queries are `GET` with query parameters (arrays repeated), procedures `POST` with JSON. Every answer to an authenticated call carries `Cache-Control: private, no-store` and `Vary: Authorization`. An app that doesn't serve a family answers `MethodNotImplemented` (501), and clients stop calling it there. `429 RateLimitExceeded` as usual, per caller.
+
+### Answers
+
+- **Admission:** every method may answer `NotAdmitted` (403): the app doesn't serve this account at all, a ban included. Who it admits is the app's own business. `NotAllowed` (403) stays for an admitted caller lacking a role a method needs.
+- **Not found:** a method that names one object answers that object's error (`CommunityNotFound`, `RecordNotFound`, `AccountNotFound`, `ProfileNotFound`, `BlobNotFound`, `SpaceNotFound`; `UnknownFeed` on `getFeedSkeleton`) when it's missing **or** the caller may not see it, with the same bytes for both. A list hanging off a named object answers that object's error, never an empty page. Filters (`actor`, `collection`) only narrow: one nothing matches gives an empty page, so a filter never reveals membership.
+- **Batches** never error per item: an item missing or not allowed comes back as `tools.umbrae.private.getRecords#notFound`, its URI echoed. A string in a batch that isn't a strict `at:space` URI (the legacy `at://…/space/…` form included) is `notFound` too; as a single parameter it's `InvalidRequest`.
+- **What a view may name:** an answer names a hidden record's URI only when the caller supplied it, or may see that record now. So a placeholder carries no URI, a served value has the references the viewer can't follow removed, and a cursor that may encode an item left out is sealed.
+
+### Paging and order
+
+- **A cursor is a position only.** Everything is checked again, live, on every page, whatever other parameters come with it.
+- **A full page** (`limit` items) carries a cursor: the position of the last item returned. **A short page** carries one only when the app stopped at its own work bound before filling it: the last position it examined, which may be an item it left out, so that cursor is **sealed**, encrypted and authenticated, bound to the caller and the method (`umbrae_core::cursor`). Otherwise a short page is the end. The app fills pages from further down the list however much it filters, so a cursor's presence never depends on what the caller can't see, and a heavily filtered list doesn't make every call scan everything (`fill_page`).
+- **A malformed or unopenable cursor** is `InvalidRequest`, as is a `limit` outside 1 to 100 (default 50) or any other out-of-range parameter: limits refuse, never clamp.
+- **Order:** `sortAt` is the earlier of the record's `createdAt` and the app's first sighting of it (`sort_at`), served to the millisecond; lists run by `(sortAt, uri)`, descending.
+- **The private surface** keeps its shipped cursor rule (a cursor exactly on a full page) until Umbrae's next minor release, which moves it to this one.
+
+### The delegation handoff
+
+`tools.umbrae.space.putDelegations` hands an app delegation tokens for the spaces it reads on the caller's behalf, at any app that does. It replaces `tools.umbrae.community.registerProfile` and `registerBlocks`, which are deprecated and served as thin wrappers over one entry until Umbrae's next minor release.
+
+- **Input:** `{delegations: [{space, token?, withdraw?}]}`, 0 to 25 entries, each exactly one of a token (from `getDelegationToken`) and `withdraw: true`. An empty list just polls. Duplicates fold: one result per distinct space, from its first entry.
+- **Output:** `{results: [{space, status}], wanted, callAgainBy, appClientId?}`.
+- **Statuses:**
+
+| Status | Means | The client |
+|---|---|---|
+| `ok` | the app holds a fresh credential; for a profile or block space, it has also synced it | nothing more |
+| `pending` | still working when the app's time ran out | doesn't mint again until `wanted` lists it or `callAgainBy` |
+| `refused` | the space's host refused: no such space, the token spent or expired, or `allowedApps` leaves the app out | fixes the cause (create the space, add `appClientId`), then mints again |
+| `invalid` | the entry is malformed, the token isn't the caller's or isn't for this space, or the caller may not delegate this kind of space | stops: a client bug |
+| `notWanted` | the app doesn't read this kind of space by delegation, or doesn't want it from this caller | stops sending it there |
+| `unavailable` | a transient failure, at the host or the app | tries again later |
+| `withdrawn` | a withdraw was done | nothing more |
+
+- **Kinds** (`delegation_kind`): `profile`, `blocks` and only-me from their authority; `followers` and groups from their authority or a reading member; `everyone` from its authority or an account the space admits (the host decides). A community space is `notWanted` (the community app reads it with its own attestation, `registerSpace`), as is any other space type. An app takes only the kinds it serves. `profile` goes to the owner's serving apps and the app of each community its audiences name; `blocks` to every app gating the owner's hidden content; only-me to the owner's own serving app only.
+- **Per entry** the app checks it (`check_entry`), may pre-check the token's `iss`, `sub` and expiry (`token_matches`), calls `authorizeSpaceSync` at the space's host with its own attestation and notification registration, and stores the credential: one per space, whoever delegated, the newest winning. For a profile or block space it syncs before answering `ok`.
+- **Dropping a held copy**, one rule for every kind: on `SpaceDeleted` from the host, at once; on a withdraw by the space's authority (anyone else's is `invalid`), which also cancels any entry for the space still in flight; and after the authority's host changed, by `missing_space`'s rule, a block list applying until it's dropped so a migration never unblocks. Nothing else drops one: a refused or spent token, a transport failure, or `SpaceNotFound` before any host change keeps what the app holds (`handoff_status`).
+- **Deleting a delegated space** is: delete it, then send `{space, withdraw: true}` to every app it was handed to. The client keeps that list; an app it misses keeps its last copy until the owner's next handoff or withdraw there.
+- **`wanted`** (at most 25): spaces the app has already held a copy of, of kinds it takes, that the caller may delegate and read now, whose credential is missing, expired or close to expiry by the app's own margin; plus those it answered `pending` or `unavailable` to this caller that haven't landed. Never a space the caller can't read, never one the app has never synced, and it doesn't say who else delegated. A client answers it only for spaces it would hand that app anyway: `wanted` never widens what a client hands over.
+- **`callAgainBy`:** when to call again, the app's choice within its credentials' lifetimes. The app's time budget, concurrency and margin are its own, and its documentation names them.
+- **When a client calls it:** after every write to its profile or block space, at each serving app it uses and at the app of every community its profile names before or after the write (profile) or where it's a member (blocks); after joining or rejoining a community; after migrating, for every space it delegates; at `callAgainBy`; and when `wanted` lists a space it would hand that app. A serving app holding the owner's OAuth session may mint the tokens itself instead.
+- **A community app** takes `profile` and `blocks` only, from members of one of its communities (`community_app_takes`), and `notWanted` from anyone else. It keeps them only while the owner is a member, and holds none after that until the next handoff. An app that is also the owner's serving app keeps what it holds in that role.
+
 ## Blobs
 
 - **Write the record right after the upload.** atproto-pds deletes a blob nothing references after a grace period (24 hours by default). Clients write the record referencing a blob in the same flow as its `uploadBlob`; if that write didn't happen, upload again. This covers post images and video, profile avatars, banners and link icons, and labeler profile images.
@@ -92,6 +145,7 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 - **A space deleted before the move** answers `SpaceNotFound` at the new host. After a host change, `missing_space` says to stop serving it at once and drop its copy after 72 hours unless it answers again. Before any host change, only `SpaceDeleted` drops data.
 - **Lost revocations:** for up to 60 minutes the new host may accept a credential the old one revoked, within the existing bound of an hour.
 - **Community spaces** keep their policy, `managingApp` included, and the new host asks the same `checkAccess`. After migrating, the writer's client calls `registerSpace` at each community app where it's a writer.
+- **Delegated spaces:** after migrating, the client hands every space it delegates to each app again ([The delegation handoff](#the-delegation-handoff)).
 - **Groups:** policy and members move with the space, in its configuration (`importSpaceMeta`). Members' repos don't move.
 - **Published policy and member records aren't imported.** Only the PDS writes `com.atproto.space.policy` and `com.atproto.memberspace.member` records, so the reference PDS drops them from a repo archive in `importRepo`, and in the authority's own repo publishes them again from the imported configuration. A member record added to an archive grants nothing. atproto-pds keeps an archive's records as they are, so there the published list is the one the archive carried. Readers see the authority's repo at a new rev and fetch it in full, as after any import.
 - **The hidden profile:** see [Moving to another PDS](accounts.md#moving-to-another-pds).
@@ -103,7 +157,7 @@ A PDS supports spaces if an unauthenticated `com.atproto.space.getSpace` probe a
 
 ## Lexicon resolution
 
-A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release. Methods under their own NSID authorities resolve through their own records: `tools.umbrae.community.*` through `_lexicon.community.umbrae.tools`, `tools.umbrae.private.*` through `_lexicon.private.umbrae.tools`, and `tools.umbrae.feed.*` through `_lexicon.feed.umbrae.tools`. Whoever publishes checks that each resolves before tagging.
+A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release. Methods under their own NSID authorities resolve through their own records: `tools.umbrae.community.*` through `_lexicon.community.umbrae.tools`, `tools.umbrae.private.*` through `_lexicon.private.umbrae.tools`, `tools.umbrae.actor.*` through `_lexicon.actor.umbrae.tools`, `tools.umbrae.feed.*` through `_lexicon.feed.umbrae.tools`, and `tools.umbrae.space.*` through `_lexicon.space.umbrae.tools`. Whoever publishes checks that each resolves before tagging.
 
 ## Lexicon parity
 

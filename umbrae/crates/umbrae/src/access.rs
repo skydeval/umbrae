@@ -35,9 +35,9 @@
 //! **Hidden blocks.** An owner keeps its hidden blocks in its block space
 //! ([`crate::space::blocks_space`]) and hands that space to every app that
 //! gates its hidden content: its serving apps, its private space's app, its
-//! everyone space's managing app, and, through
-//! `tools.umbrae.community.registerBlocks`, each community app it's a member
-//! of. Such an app reads the list with [`hidden_blocks`] and folds it into
+//! everyone space's managing app, and each community app it's a member of,
+//! all through the delegation handoff ([`crate::handoff`]). Such an app
+//! reads the list with [`hidden_blocks`] and folds it into
 //! its [`ViewContext::blocked`]: the owner and each subject are blocked
 //! either way. Every rule that denies on a block then denies, with no other
 //! change: [`can_view_record`], [`can_view_space`], [`can_view_repost`],

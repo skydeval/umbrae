@@ -65,8 +65,48 @@ These rules are for community spaces only. The `everyone` space is managed too, 
   - tries a writer's space when they become a writer, and again on `registerSpace`. `SpaceNotFound` without a `checkAccess` call means the space doesn't exist yet;
   - checks the published policy with `check_community_policy` before it syncs or serves any community space, so a lookalike never enters the timeline.
 - **Clients read only through the app.** No member's client can get a credential for another member's space. Its own space it reads as authority.
-- **Reading the community's posts, feeds and threads** is the app's own API. Umbrae defines the visibility rules, the placeholder and the lookup by URI, not the view shapes.
+- **Reading the community's posts, feeds and threads** is through `tools.umbrae.community.*` at the app (see [Reading methods](#reading-methods)), so clients read every community, whoever runs it, with the same calls.
 - **Notifications** to members (replies, likes, reposts, quotes, mentions) come only from the app, which applies the same rules. New-post notifications (`newPosts: all`, see [New-post notifications](hidden-posts.md#new-post-notifications)) need the member's only-me, which only its own serving app reads, so they come only from a community app that is also that member's serving app.
+
+### Reading methods
+
+At the community's app, with the shared conventions of [App methods](clients-and-apps.md#app-methods) (`NotAdmitted`, not-found by object, paging with sealed short-page cursors, `limit` 1 to 100, order by `(sortAt, uri)` descending):
+
+| Method | Params | Answer |
+|---|---|---|
+| `getTimeline` | `key?`, `actor?`, `limit?`, `cursor?` | `{items: [#item], cursor?}`: posts (replies included) and reposts by current writers. Without `key`, every community at this app the caller belongs to, merged; with `actor`, that writer's alone |
+| `getFeedPosts` | `feed`, `limit?`, `cursor?` | `{items, cursor?}`: the posts `can_view_feed_post` shows in one feed; no reposts |
+| `getPostThread` | `uri`, `depth?` (0 to 10, default 6), `parentHeight?` (0 to 100, default 80) | `{thread: #threadNode}` |
+| `listInteractions` | `subject`, `collection?`, `limit?`, `cursor?` | `{records, blocked?, cursor?}`: direct replies and quotes as `#postView`s, likes and reposts as records |
+| `listRecords` | `key`, `collection`, `actor?`, `limit?`, `cursor?` | `{records, cursor?}`: feeds, feed generators, shared lists and items, starter packs, verifications and list opt-outs |
+| `getRecords` | `uris` (up to 25) | one per URI, in order: `#postView`, a record, `#blockedPost` or `#notFound` |
+| `getBlob` | `actor`, `cid` | the bytes of a blob a record the viewer may see refers to |
+
+- **Who gets what:** a method taking `key` answers a non-member `CommunityNotFound` for an unlisted community (or one the app doesn't keep) and `NotAllowed` for a listed one, as `getCommunity` does. A URI in a community the caller isn't a member of is `notFound` or `RecordNotFound`, exactly as a missing record. Moderators get the member answer (their bypass is the app's moderation paths only). `getFeedPosts` answers `RecordNotFound` for a feed that is missing, unseen or by a creator no longer a writer, never an empty page.
+- **Views** (`tools.umbrae.community.defs`): `#postView` is `{record, sortAt, community, reply?, quote?, replyCount, likeCount, repostCount, quoteCount, viewer?, labels?, feeds?}`. Authors are DIDs; clients hydrate names. `reply` is a `#replyContext {root, parent}`, each an `#embeddedPost` (one level deep, no counts), `#unavailablePost` or `#blockedPost`; `quote` may also be a `#detachedPost {uri, detached: true}`. `viewer` carries the viewer's own `like` and `repost`, `replyDisabled` (a threadgate stops it, its root or parent is a block notice for the viewer, or the viewer is a reader) and `embeddingDisabled`. A list entry is an `#item {post, reason?, sortAt}`, with a repost's record as `#reasonRepost`. A thread is `#threadNode {post, parent?, replies?, moreReplies?}`, a wrapper, so a placeholder keeps its place in the chain.
+- **Counts** are the community's: a like or repost counts while both it and its subject are visible, a reply while visible and not refused by a gate (replies a threadgate's `hiddenReplies` names still count). They aren't adjusted for the viewer's own blocks or mutes.
+- **Blocks filter only for their two parties.** The app applies every block it knows (public, list and the hidden blocks handed to it): a list drops a blocked author's items for the viewer at either end, and a reference shows `#blockedPost` to the two parties where the block is the only reason. A third party sees nothing of it: the optional third-party hiding of [Limits of a hidden block](accounts.md#limits-of-a-hidden-block) isn't taken by these methods, for public blocks too. Mutes, hidden blocks the app doesn't hold and mod-list subscriptions are the client's.
+- **Threads:** parents follow each stored `reply.parent` up to `parentHeight`; an ancestor the viewer can't see is a placeholder node, and the chain continues above it while the app holds the parents. Replies go `depth` levels, oldest first, at most 50 a node, with `moreReplies` when there are more (page them with `listInteractions`, which is newest first). A reply the viewer can't see, a gate's refusal included, is left out unless it holds visible replies, which then sit under a placeholder node. A blocked anchor is `#blockedPost`, with no parents or replies.
+- **Gates** are enforced, not served: a reply a gate refuses is dropped everywhere except for its author, and gate records go only to their authors, who read them as authority.
+- **Labels:** each view carries the labels the viewer may see (`can_view_label`); the client applies its own preferences.
+
+### Served values
+
+A served `value` is the stored record with every `at:space` reference the viewer can't follow removed (`redact_value`), at any depth and in every view, whether or not the view resolves the reference. Where a removal would leave something required empty, the smallest enclosing object goes:
+- **`reply`** goes whole unless both root and parent are visible **and** the stored root is the derived root (below);
+- **a record embed:** `app.bsky.embed.record` goes; `recordWithMedia` keeps its `media` as a plain media embed;
+- **`via`** on a like or repost; each of a post's `feeds`, and of a starter pack's `feeds`, the viewer can't see (an empty array goes);
+- a record whose required reference goes, such as a `listOptOut` whose list is gone, is left out.
+
+Public `at://` references and DIDs stay. `record.cid` stays the stored record's, so a like or reply can name the post with a strong ref; clients don't check served values against it.
+
+### Derived roots
+
+A client replying under a placeholder root doesn't know the root, and any writer could name a false root to slip a threadgate. So the app **derives** each post's root along the chain (`derive_root`): a top-level post is its own root; a reply's root is its parent's derived root where the app knows it, and the root the reply names only where the chain breaks, at a parent the app never saw. The app keeps each post's derived root by URI, beside its `firstSeen`, after the post is deleted, taken down or stops being served. Threadgates, `hiddenReplies`, thread assembly and `#replyContext.root` use the derived root, so a reply naming a stand-in or false root never escapes the real root's gate, nor does any reply below it. A client names the root its view gives (`value.reply.root`), else the parent itself; validation accepts any post in the same community. Under a blocked root or parent the viewer doesn't reply at all.
+
+### Links to a hidden post
+
+There's no method for links. A link to a community post carries `{app, key, author, rkey}`; the client computes `community_space(author, ref)`, builds the at:space URI and calls `getRecords` at `app`. A member gets the post, anyone else `notFound`. A link reveals the ref and the author's DID to whoever it's shared with, and the client says so before sharing; it never goes into a public record (`leaks_hidden`).
 
 ## Removal
 
@@ -116,13 +156,13 @@ Every record goes in its author's own space for the community: posts, replies, l
 - **A reply's visibility doesn't depend on its parent or root.** A visible reply stays visible when the post it answers isn't.
 - **Where a referenced post isn't visible**, as a reply's parent, root or ancestor, or as a quoted post, the app shows `tools.umbrae.community.defs#unavailablePost` in its place (`referenced_post`). A post is unavailable when it was deleted, its author was removed, demoted or left, its space fails `check_community_policy`, or the app doesn't hold it.
 - **The placeholder** has no author, no text and no reason. A deleted post and a removed member's post look the same, so removals aren't announced.
-- **Raw references:** a reply's own record names its parent's URI, which includes the parent's author DID. The app doesn't pass on a reply's raw `reply` refs, or a quote's raw embed, when the target is unavailable.
+- **Raw references:** a reply's own record names its parent's URI, which includes the parent's author DID. The app removes every reference the viewer can't follow from the values it serves ([Served values](#served-values)), and a placeholder carries no URI either: a client keeps a placeholder's place from its position, never from an identity, so two placeholders can't be told apart or fetched again.
 - **Blocks** keep the usual handling: a placeholder never replaces a block notice. Where a block either way between the viewer and the post's author or authority, a hidden one included, is the only reason, the app shows `tools.umbrae.community.defs#blockedPost` to the two parties (see [Block notices](hidden-posts.md#block-notices)); where anything else hides the post too, the placeholder.
 - Likes and reposts of an unavailable post aren't shown.
 
 ## Records outside the community
 
-A bookmark of a community post, or a subscription to a list shared with a community, lives in its owner's only-me space, as usual. The owner's client reads it there and resolves the post or list **through the community's app**, which applies the rules above for that viewer and answers the record, a placeholder, or not found. The app's read API offers that lookup by URI; its shape is the app's.
+A bookmark of a community post, or a subscription to a list shared with a community, lives in its owner's only-me space, as usual. The owner's client reads it there and resolves the post or list **through the community's app** with `tools.umbrae.community.getRecords`, which applies the rules above for that viewer and answers the record, a block notice, or `notFound`.
 
 The URI shows only the space's `c-` key, so the client finds the app by computing `community_skey` for each ref `listMyCommunities` returns. A post from a community the viewer has left resolves nowhere.
 
@@ -137,17 +177,19 @@ A community's app serves `tools.umbrae.community.*` at the service its ref's `ap
 | `join` | `key` | the caller, within the join mode | join, ask to, or accept an invitation |
 | `leave` | `key` | the caller | leave, withdraw a request, or decline an invitation |
 | `registerSpace` | `key` | writers | the caller's community space exists: the app syncs it at once and registers for notifications |
-| `registerProfile` | `key`, `delegationToken` | members | the app syncs the caller's profile space (see below) |
-| `registerBlocks` | `key`, `delegationToken` | members | the app syncs the caller's block space (see [Hidden blocks at a community app](#hidden-blocks-at-a-community-app)) |
+| `registerProfile` | `key`, `delegationToken` | members | deprecated: the handoff (below) replaces it |
+| `registerBlocks` | `key`, `delegationToken` | members | deprecated: the handoff (below) replaces it |
 | `listMembers` | `key`, `state?`, `cursor?` | moderators | members, requests, invitations or removals, paged |
 | `decide` | `key`, `did`, `accept` | moderators | accept or refuse a request |
 | `invite` | `key`, `did`, `role?` | moderators | invite an account; one that already asked becomes a member |
 | `remove` | `key`, `did` | moderators | remove a member |
+| `cancelInvitation` | `key`, `did` | moderators | withdraw a pending invitation, leaving the account a stranger (no removal is recorded); otherwise `InvitationNotPending` |
 
 - **Auth:** atproto service auth. The client calls through its PDS with `atproto-proxy` set to the ref's `app`, and the app checks `iss`, `aud` and `lxm`.
 - **Roles:** `reader` or `writer`; moderators are named in the app.
 - **`registerSpace`** takes no other input. It answers `SpaceNotFound` if the space doesn't exist or fails `check_community_policy`, and is rate-limited per caller.
 - **Common errors:** `CommunityNotFound`, `NotAllowed`, `NotAdmitted`.
+- **The handoff:** members hand the app their profile and block spaces with `tools.umbrae.space.putDelegations` ([The delegation handoff](clients-and-apps.md#the-delegation-handoff)), at the same service. `registerProfile` and `registerBlocks` are served for a deprecation window as thin wrappers over one handoff entry, with their old answers, and go at Umbrae's next minor release. `registerSpace` stays as it is: it carries no delegation, its authority is a role, and the app syncs the writer's space with its own attestation.
 - **Finding a listed community:** the app shows it on `getCommunity` to anyone it admits, and invite links carry the ref.
 - **Same calls everywhere:** a serving app and a PDS that manages its own communities answer the same methods, so clients don't depend on which one runs the community.
 
@@ -181,10 +223,10 @@ A profile never lives in only-me: only-me holds the owner's bookmarks, hidden fo
 
 - **The community's own app serves them.** It alone knows the membership: `AudienceSource::community_member(ref, did)` answers a role from its table, and `None` for a community it doesn't keep, so at any other app a community audience grants nothing. A viewer browsing a community is at that community's app, and reads the profile there with `tools.umbrae.actor.getProfile`.
 - **Handing the profile to a community app:**
-  - The owner's client calls `registerProfile {key, delegationToken}` at each community app, with a fresh delegation for the profile space. The app syncs the profile space at once, with that token and its own attestation. `key` is a community the caller belongs to at that app. The app answers `ProfileNotFound` if it can't sync (no space, a refused token, or its client not in `allowedApps`), and `NotAllowed` to a non-member.
+  - The owner's client hands each community app a fresh delegation for the profile space with `tools.umbrae.space.putDelegations`. The app syncs the profile space before answering `ok`, with that token and its own attestation. It answers `refused` if the host refuses (no space, a spent token, or its client not in `allowedApps`), and `notWanted` to an account that isn't a member of any of its communities.
   - The client does this after every write to the profile space (create, edit, delete), for every community app named in the audiences **before or after** the write, so an app whose community was just dropped, or whose profile was deleted, learns it.
-  - A profile space limited by `allowedApps` must list each such app's `appClientId` (from `getCommunity`). The client adds it with `updateSpace` before the first `registerProfile`, and removes it only after the app has synced the edit that dropped its community.
-- **The app keeps a profile only for a current member.** It discards its copy when the owner is a member of none of its communities, and holds none until the next `registerProfile`. So the owner's client calls `registerProfile` again after rejoining a community its profile lists. An audience dropped while the owner was out never comes back with them. If the operator re-adds the owner in the admin, the client doesn't know to re-register, so the app holds no profile until the owner's next write (fail closed).
+  - A profile space limited by `allowedApps` must list each such app's `appClientId` (from `getCommunity`). The client adds it with `updateSpace` before the first handoff there, and removes it only after the app has synced the edit that dropped its community.
+- **The app keeps a profile only for a current member.** It discards its copy when the owner is a member of none of its communities, and holds none until the next handoff. So the owner's client hands the profile over again after rejoining a community its profile lists. An app that is also the owner's serving app keeps what it holds in that role. A community app takes the profile only to serve community audiences: one whose audiences, once synced, name none of its communities may be dropped. An audience dropped while the owner was out never comes back with them. If the operator re-adds the owner in the admin, the client doesn't know to hand it over again, so the app holds no profile until the owner's next write (fail closed).
 - **Other audiences at a community app:** an `#everyoneAudience` profile shows to anyone the app admits, as at any serving app. Followers and group audiences grant nothing there, since the app holds neither space.
 - **Known limit:** a credential reads the whole profile space, so every community app named in the audiences reads the whole record, audience list included: the owner's other communities, on any app and listed or not, and their groups' keys. The owner's client says so before the first community audience is added.
 
@@ -204,16 +246,16 @@ An app answers two queries, with the same service auth and `atproto-proxy` routi
 ### Keeping the serving app current
 
 - **No standing access:** a delegation token is single-use and lasts 60 seconds, and a space credential lasts 10 minutes by default. Only the owner's delegation works for the profile space, so an app holds whatever it last synced.
-- **After every write** to the profile space (create, edit, delete), the owner's client hands each serving app it uses a fresh delegation for the profile space, plus the followers space and listed groups if the app lacks them, and calls `registerProfile` at each community app (above). The app re-syncs before answering for that profile again.
+- **After every write** to the profile space (create, edit, delete), the owner's client hands each serving app it uses a fresh delegation for the profile space, plus the followers space and listed groups if the app lacks them, and hands it to each community app (above), all with `tools.umbrae.space.putDelegations`. The app re-syncs before answering for that profile again.
 - **Or the app fetches them itself:** a serving app holding the owner's OAuth session, with read scope on the profile space, fetches delegations on its own.
 - **Otherwise:** a write reaches the app only at its next sync. Blocks, account state and audience membership are checked live, so they're never delayed.
 
 ### Hidden blocks at a community app
 
-A member's hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) reach each community app where it's a member, reader or writer, through `tools.umbrae.community.registerBlocks {key, delegationToken}`:
-- **When:** after every write to the block space (create or delete), and after joining or rejoining.
-- **The token:** the caller's own fresh delegation for its block space. The app syncs it at once, with that token and its own attestation. The block space holds nothing but the list, so the app gets nothing else.
-- **Answers:** `NotAllowed` to a non-member, and rate-limited per caller. If the app can't sync (no space, or a refused token), it answers `BlocksNotFound` and keeps any list it already holds, so a spent token or a slow host never unblocks. It drops the list only when the host answers `SpaceDeleted`, so a deleted block space unblocks everywhere.
+A member's hidden blocks ([Hidden blocks](accounts.md#hidden-blocks)) reach each community app where it's a member, reader or writer, through the delegation handoff, `tools.umbrae.space.putDelegations` ([The delegation handoff](clients-and-apps.md#the-delegation-handoff)):
+- **When:** after every write to the block space (create, block or unblock), and after joining or rejoining. After deleting the block space, the client sends a withdraw for it to every app it handed it to.
+- **The token:** the caller's own fresh delegation for its block space. The app syncs it before answering `ok`, with that token and its own attestation. The block space holds nothing but the list, so the app gets nothing else.
+- **Answers:** `notWanted` to an account that isn't a member, and rate-limited per caller. If the host refuses (no space, or a spent token), the app answers `refused` and keeps any list it already holds, so a spent token or a slow host never unblocks. It drops the list only when the host answers `SpaceDeleted` or on the owner's withdraw, so a deleted block space unblocks everywhere it was withdrawn or synced. The deprecated `registerBlocks` follows the same drop rule, answering `BlocksNotFound` for a refusal.
 - **Holding it:** the app keeps the list only while the owner is a member of one of its communities, as for the profile.
 - **Enforcing it:** the app folds the list into its blocks, so the blocked account stops seeing the owner's posts, replies, likes, reposts, quotes, feeds and lists in the community, and its profile and status. Where a post is referred to, the two parties get the block notice, as for a public block; nobody else sees anything new.
 - **Known limits:** the app reads the whole list, which the owner's client says the first time it hands it to a community app. A community the client doesn't know about (an operator added the owner in the admin) gets no list until the client learns of it, so the block fails open there until then.
@@ -255,7 +297,7 @@ A legacy profile is one copy per audience, at `self` in each audience space.
 - **Where:** the list and its items go in the owner's own community space. Its writer's client creates that space (`community_space`, `managed_policy`) if it doesn't exist yet, calls `registerSpace`, then writes the list and its items there.
 - **Only writers can share.** Only a writer's space is served (rule 3). A reader's PDS takes the write, but the app never syncs it, so clients hide the option for readers.
 - **Readers** are the community's members, through its app, the only reader:
-  - the app serves the list, its items and its picture to members through its own API, whose shape is the app's, as for posts and feeds. It fetches the picture with space `getBlob`, using its own sync credential;
+  - the app serves the list and its items to members with `listRecords` and `getRecords`, and its picture with `getBlob` ([Reading methods](#reading-methods)). It fetches the picture with space `getBlob`, using its own sync credential. `listRecords` for list items reads the owner's items across all their lists in that community; the client filters by `list`;
   - a member subscribes with a `listSubscription` in their own only-me, naming the list's at:space URI, and their client resolves it through the community's app.
 - **The owner's removal:** when the owner stops being a writer, the list stops being served, so subscriptions to it grant nothing. That includes the owner's own: a community space shows nothing while its authority isn't a writer. Clients keep personal mod lists in only-me.
 
@@ -284,3 +326,6 @@ The writer's own `!takedown` in their space works like deleting. Another writer'
 - A PDS can send `checkAccess` with no account and a claimed client ID for a space its own account holds, and so learn whether that account is a writer. It already sees that account's writes there.
 - When a member is removed, all their posts turn into placeholders at once, which hints at a removal more than one deletion does.
 - Others' replies to a removed member's post stay under a placeholder, and each names the parent's URI. Only the app sees it, and it doesn't pass it on.
+- A heavily filtered list comes in short pages with sealed cursors. Their presence says that something there isn't shown to the caller, never what.
+- Counts aren't per viewer: a blocked author's like counts.
+- The app keeps each post's derived root (a URI-to-URI map) after the post is gone, as it keeps `firstSeen`.

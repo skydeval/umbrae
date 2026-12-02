@@ -25,7 +25,7 @@
     },
     "unavailablePost": {
       "type": "object",
-      "description": "Shown in place of a post the viewer can't see, as a reply's parent, root or ancestor, or as a quoted post: deleted, by an account no longer a writer, in a space that fails the community's policy check, or not held by the app. It has no author, text or reason, so a removal looks like a deletion. A block notice is never replaced by one.",
+      "description": "Shown in place of a post the viewer can't see, as a reply's parent, root or ancestor, or as a quoted post: deleted, by an account no longer a writer, in a space that fails the community's policy check, or not held by the app. It has no author, text or reason, so a removal looks like a deletion. A block notice is never replaced by one. It carries no URI either, since a URI names its author: a client keeps a placeholder's place from its position, never from an identity.",
       "properties": {}
     },
     "blockedPost": {
@@ -75,6 +75,249 @@
               "description": "The viewer blocks the author."
             }
           }
+        }
+      }
+    },
+    "postView": {
+      "type": "object",
+      "description": "A tools.umbrae.post as the viewer may see it, from a community's app. Authors are DIDs; clients hydrate handles and names themselves. Counts are the community's: a like or repost counts while both it and its subject are visible, a reply while visible and not refused by a gate (replies a threadgate's hiddenReplies names still count). They aren't adjusted for the viewer's own blocks or mutes.",
+      "required": [
+        "record",
+        "sortAt",
+        "community",
+        "replyCount",
+        "likeCount",
+        "repostCount",
+        "quoteCount"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record",
+          "description": "The post. Its value is the stored record with every reference the viewer can't follow removed; its cid stays the stored record's."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The earlier of the record's createdAt and the app's first sighting of it, in UTC, to the millisecond."
+        },
+        "community": {
+          "type": "ref",
+          "ref": "#communityRef",
+          "description": "The community the post belongs to."
+        },
+        "reply": {
+          "type": "ref",
+          "ref": "#replyContext",
+          "description": "Present when the stored record is a reply."
+        },
+        "quote": {
+          "type": "union",
+          "refs": [
+            "#embeddedPost",
+            "#unavailablePost",
+            "#blockedPost",
+            "#detachedPost"
+          ],
+          "description": "Present when the stored record quotes a hidden post."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quoteCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "viewer": {
+          "type": "ref",
+          "ref": "#postViewerState"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "com.atproto.label.defs#label"
+          },
+          "description": "The labels the viewer may see, from the community's labeler and trusted label writers. The client applies its own label preferences."
+        },
+        "feeds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The at:space URIs of the community feeds the post shows in for the viewer."
+        }
+      }
+    },
+    "postViewerState": {
+      "type": "object",
+      "description": "The viewer's own relation to a post.",
+      "properties": {
+        "like": {
+          "type": "string",
+          "description": "The at:space URI of the viewer's like of the post, in the viewer's own community space."
+        },
+        "repost": {
+          "type": "string",
+          "description": "The at:space URI of the viewer's repost of the post, in the viewer's own community space."
+        },
+        "replyDisabled": {
+          "type": "boolean",
+          "description": "The viewer can't reply: a threadgate stops it, the post's root or parent is a blockedPost for the viewer, or the viewer is a reader."
+        },
+        "embeddingDisabled": {
+          "type": "boolean",
+          "description": "A postgate stops the viewer quoting the post."
+        }
+      }
+    },
+    "embeddedPost": {
+      "type": "object",
+      "description": "A referenced post, one level deep: a reply's root or parent, or a quoted post. No counts, viewer state, reply or quote of its own. Its record's value has the references the viewer can't follow removed, as a postView's.",
+      "required": [
+        "record",
+        "sortAt"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record"
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime"
+        },
+        "community": {
+          "type": "ref",
+          "ref": "#communityRef"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "com.atproto.label.defs#label"
+          }
+        }
+      }
+    },
+    "replyContext": {
+      "type": "object",
+      "description": "What stands as a reply's root and parent for the viewer. The root is the root the app derives along the chain of parents it holds, not the one the record names.",
+      "required": [
+        "root",
+        "parent"
+      ],
+      "properties": {
+        "root": {
+          "type": "union",
+          "refs": [
+            "#embeddedPost",
+            "#unavailablePost",
+            "#blockedPost"
+          ]
+        },
+        "parent": {
+          "type": "union",
+          "refs": [
+            "#embeddedPost",
+            "#unavailablePost",
+            "#blockedPost"
+          ]
+        }
+      }
+    },
+    "detachedPost": {
+      "type": "object",
+      "description": "A quote of a post the viewer may see, detached by that post's postgate.",
+      "required": [
+        "uri",
+        "detached"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "The quoted post's at:space URI."
+        },
+        "detached": {
+          "type": "boolean",
+          "const": true
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "description": "A list entry: a post, or a repost of one. For a repost, post is the subject and sortAt the repost's own.",
+      "required": [
+        "post",
+        "sortAt"
+      ],
+      "properties": {
+        "post": {
+          "type": "ref",
+          "ref": "#postView"
+        },
+        "reason": {
+          "type": "ref",
+          "ref": "#reasonRepost"
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "reasonRepost": {
+      "type": "object",
+      "description": "The repost that brought a post into a list: the repost record itself, whose author, uri and createdAt say who and when.",
+      "required": [
+        "record"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record"
+        }
+      }
+    },
+    "threadNode": {
+      "type": "object",
+      "description": "One node of a thread. A placeholder keeps its place in the chain: unavailablePost stays an empty object, and the node around it carries the links.",
+      "required": [
+        "post"
+      ],
+      "properties": {
+        "post": {
+          "type": "union",
+          "refs": [
+            "#postView",
+            "#unavailablePost",
+            "#blockedPost"
+          ]
+        },
+        "parent": {
+          "type": "ref",
+          "ref": "#threadNode"
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#threadNode"
+          },
+          "description": "Direct replies, oldest first, at most 50."
+        },
+        "moreReplies": {
+          "type": "boolean",
+          "description": "The node has more direct replies than replies holds. Page them with tools.umbrae.community.listInteractions."
         }
       }
     }

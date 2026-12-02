@@ -1,0 +1,74 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.getTimeline",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The community timeline: posts (replies included) and reposts by the community's current writers, newest first by sortAt, then uri. With key, one community; without it, every community at this app the caller is a member of, merged, each item's post.community saying which (a member of none gets an empty list). With actor, only that writer's posts and reposts: an actor who isn't a current writer gives an empty list, as a writer with no posts does. A repost shows only when the viewer may see it and its subject; reposts of an unavailable post are left out. The app applies every block it knows, for the two parties of each block only; the client applies the viewer's mutes, its own hidden blocks the app doesn't hold and its mod-list subscriptions. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 63,
+            "description": "The community's key within this app."
+          },
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "Only this writer's posts and reposts."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.community.defs#item"
+              },
+              "description": "Ordered by sortAt, then uri, both descending."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "CommunityNotFound",
+          "description": "Not a community this app keeps, or an unlisted one and the caller isn't a member."
+        },
+        {
+          "name": "NotAllowed",
+          "description": "A listed community, and the caller isn't a member."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

@@ -28,8 +28,9 @@
 //! every app that reads the profile, as the audience list does; the owner's
 //! client says so.
 //!
-//! A community app gets the profile through
-//! `tools.umbrae.community.registerProfile {key, delegationToken}`, which
+//! A community app gets the profile through the delegation handoff,
+//! `tools.umbrae.space.putDelegations` ([`crate::handoff`]; the deprecated
+//! `tools.umbrae.community.registerProfile` wraps it), which
 //! the owner's client calls after every write to the profile space, at
 //! every community app named in the audiences before or after the write,
 //! and again after rejoining. A profile space limited by `allowedApps`

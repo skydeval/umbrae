@@ -23,12 +23,19 @@
 //! - [`notify`]: new-post notifications: the owner's choice in
 //!   `tools.umbrae.notificationPrefs`, its history, and which posts it lets
 //!   through.
+//! - [`app`]: the rules every app method follows (admission, not found,
+//!   paging with sealed cursors, ordering), and community reading: served
+//!   values with unfollowable references removed, and derived roots.
+//! - [`handoff`]: `tools.umbrae.space.putDelegations`, the delegation
+//!   handoff: which spaces an app takes from whom, withdraws, and `wanted`.
 //!
 //! Record validation lives in `umbrae-lexicons`; protocol primitives in
 //! `umbrae-core`.
 
 pub mod access;
+pub mod app;
 pub mod community;
+pub mod handoff;
 pub mod labeler;
 pub mod list;
 pub mod notify;

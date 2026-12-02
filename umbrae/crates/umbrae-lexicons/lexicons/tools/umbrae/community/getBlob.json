@@ -1,0 +1,41 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.getBlob",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A blob that a community record the viewer may see refers to. The client checks the bytes against the CID. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor",
+          "cid"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "The account holding the blob."
+          },
+          "cid": {
+            "type": "string",
+            "format": "cid"
+          }
+        }
+      },
+      "output": {
+        "encoding": "*/*"
+      },
+      "errors": [
+        {
+          "name": "BlobNotFound",
+          "description": "No record the viewer may see refers to it, or the app can't fetch it."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

@@ -37,7 +37,7 @@ A native `app.bsky.actor.status` at `self` in the owner's profile space, beside 
 - **Validation:** the owner's own; `status` and `createdAt` required; `durationMinutes`, when present, a positive integer. The `embed`, when present, is `app.bsky.embed.external` only, with an `https` link. The PDS takes any embed there, since the union is open, so that rule is Umbrae's. Its `thumb` is an image (png, jpeg or webp, at most 1 MB). Nothing in it names a hidden record.
 - **Who sees it:** exactly who sees the profile (`can_view_status`), so blocks, hidden blocks included, cut it either way. With no profile it shows to nobody. After `createdAt + durationMinutes` it isn't shown; without `durationMinutes` the reader applies its own limit. A status value the reader doesn't recognise shows nothing.
 - **Reading:** `tools.umbrae.actor.getProfile` returns it in `status`. `getProfileBlob` serves its thumb only while it shows to that viewer (`can_view_status_blob`).
-- **Writes** follow the profile's "after every write" steps: a fresh delegation to each serving app, then `registerProfile` at each community app.
+- **Writes** follow the profile's "after every write" steps: a fresh delegation to each serving app and each community app, with `tools.umbrae.space.putDelegations`.
 
 ## Hidden blocks
 
@@ -56,7 +56,9 @@ The list goes to every app that gates access to the owner's hidden content, ofte
 - **the private space's app;**
 - **the managing app of the owner's everyone space.**
 
-After every write to the block space (create or delete), the owner's client hands each of them a fresh delegation for it. A serving app holding the owner's OAuth session may fetch delegations itself instead. **Community apps** get it with `tools.umbrae.community.registerBlocks` (see [Communities](communities.md#hidden-blocks-at-a-community-app)).
+After every write to the block space (create, block or unblock), the owner's client hands each of them a fresh delegation for it with the delegation handoff, `tools.umbrae.space.putDelegations` ([The delegation handoff](clients-and-apps.md#the-delegation-handoff)). **Community apps** where the owner is a member get it the same way (see [Communities](communities.md#hidden-blocks-at-a-community-app)). A serving app holding the owner's OAuth session may fetch delegations itself instead.
+
+An app keeps the list it holds when a handoff fails: a spent token, a slow host or a refusal never unblocks. It drops the list only when the host answers `SpaceDeleted`, or when the owner withdraws it. So **deleting the block space** is: delete it, then send `{space, withdraw: true}` to every app the client handed it to. After the owner's host changes, a block space answering `SpaceNotFound` keeps applying until it's dropped 72 hours later, so a migration never unblocks.
 
 ### What enforcement does
 
@@ -84,10 +86,10 @@ Group and followers members, and list-space subscribers, read with their own cre
 - **Only hidden content:** the owner's public posts and public profile stay as public to the blocked account as to anyone.
 - **Labeler spaces are unchanged.** If the owner runs a private labeler, its readers are members who read directly; the owner removes one by hand if it wants to.
 - **Moderation is untouched:** moderators keep their paths, and a labeler acting as a label writer keeps its write access.
-- **Third parties:** an app may also hide the blocked account's replies, likes, reposts and quotes of the owner's records from other viewers. It's optional.
+- **Third parties:** an app may also hide the blocked account's replies, likes, reposts and quotes of the owner's records from other viewers. It's optional, and the community reading methods don't take it: hiding a reply from a third party under the owner's post, while it shows elsewhere, would reveal the hidden block ([Reading methods](communities.md#reading-methods)).
 - **In the owner's own views,** its client applies the list everywhere, public and hidden.
 - **What it reveals:** the whole list to each app it's handed to, community apps included (the client says so the first time it hands it to one); the block space to the owner's PDS; a removal to group, followers and list-space members; and the block itself to the blocked account, as a public block would.
-- **Timing:** an app applies a block from its next sync of the block space, at once after the client's delegation or `registerBlocks`.
+- **Timing:** an app applies a block from its next sync of the block space, at once after the client's handoff, which syncs a block space before answering `ok`.
 
 A mod-list subscription with `action: block` is a different thing: it lives in only-me and applies only in the subscriber's client (see [Applying them](lists.md#applying-them)).
 
@@ -96,7 +98,7 @@ A mod-list subscription with `action: block` is a different thing: it lives in o
 Space URIs name DIDs, never hosts, so no record is rewritten when an account moves. What's lost is host-side state: notification registrations, credential revocations and deleted-space tombstones.
 
 - **Before migrating:** the owner's client finishes the move from copies (step 5 of [Moving from copies](communities.md#moving-from-copies), deleting every copy).
-- **After migrating:** the client runs the "after every write" steps once: a fresh delegation to each serving app, and `registerProfile` at each community app its audiences name.
+- **After migrating:** the client runs the "after every write" steps once: a fresh delegation to each serving app, and to each community app its audiences name, with `tools.umbrae.space.putDelegations`.
 - **A lost tombstone:** a profile space deleted before the move answers `SpaceNotFound` at the new host, not `SpaceDeleted`, so a reader could fall back to legacy copies. The copy fallback is **sticky per DID** at the serving app: once it has seen an owner's profile space or its tombstone, it never falls back to copies for that DID, on any host. The serving app keeps that in its own table.
 - `allowedApps` moves with the policy, and the member list stays empty.
 - **Policy and member records** come from the space's configuration, not from the archive, on the reference PDS: `importRepo` drops them, and the new host publishes them again in the owner's repo, as the policy says (see [Moving to another PDS](clients-and-apps.md#moving-to-another-pds)).
@@ -104,7 +106,7 @@ Space URIs name DIDs, never hosts, so no record is rewritten when an account mov
 
 ### The block space after a move
 
-The block space moves like any personalspace. After migrating, the client hands each app a fresh delegation for it and calls `registerBlocks` at each community app.
+The block space moves like any personalspace. After migrating, the client hands each app a fresh delegation for it, community apps included, with `tools.umbrae.space.putDelegations`.
 
 ## Hidden follows
 

@@ -157,7 +157,7 @@ The native `app.bsky.graph.verification` `{subject, handle, displayName, created
 - The viewer's client calls it through its PDS, with `atproto-proxy` set to `service` and service auth (`iss` the viewer, `aud` the service, `lxm` the method).
 - `feed` is the generator record's `at:space` URI. The service answers only if the viewer may see that record; otherwise `UnknownFeed`, the same as for a feed that doesn't exist.
 - It lists only posts the viewer may see: hidden posts of the same audience, or public posts. Ranking is its own. It honors each author's public `app.bsky.actor.contentVisibilityDeclaration`, as any generator would.
-- The client hydrates the posts through its serving app, or a community's app, by URI.
+- The client hydrates the posts by URI: community posts with `tools.umbrae.community.getRecords` at the community's app, others through its serving app.
 
 **Known limit:** calling a generator shows the viewer's DID, and that it can see the generator record, to the service the authority named. That's the authority's choice, as admitting any app is.
 

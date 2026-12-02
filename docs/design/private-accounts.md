@@ -196,12 +196,14 @@ Called at the serving app with `atproto-proxy` and service auth (`iss` the viewe
 
 | Method | Params | Returns |
 |---|---|---|
-| `tools.umbrae.private.listRecords` | `actor`, `collection`, `cursor?` | the owner's records in one collection, newest first; `BlockedByActor` or `BlockedActor` for a block either way with the owner |
+| `tools.umbrae.private.listRecords` | `actor`, `collection`, `limit?` (1 to 100, default 50), `cursor?` | the owner's records in one collection, newest first; `BlockedByActor` or `BlockedActor` for a block either way with the owner |
 | `tools.umbrae.private.getRecords` | `uris` (either form, up to 25) | the records, `#blockedPost` where only a block hides one, or `notFound` for each one missing or not allowed |
-| `tools.umbrae.private.listInteractions` | `subject`, `collection?`, `cursor?` | replies, likes, reposts and quotes of one record, in-boundary and public; the block notices for replies and quotes in `blocked` |
+| `tools.umbrae.private.listInteractions` | `subject`, `collection?`, `limit?` (1 to 100, default 50), `cursor?` | replies, likes, reposts and quotes of one record, in-boundary and public; the block notices for replies and quotes in `blocked` |
 | `tools.umbrae.private.getBlob` | `actor`, `cid` | a blob that a record the viewer may see refers to |
 
-Records come raw, as `{uri, cid, author, value}`, for the viewer's own app or client to render. The surface serves the five native collections only. Rules and approvals go to the owner alone, through its own reads, and `getRecords` answers `notFound` for them.
+Records come as stored, as `{uri, cid, author, value}`, for the viewer's own app or client to render. The surface serves the five native collections only. Rules and approvals go to the owner alone, through its own reads, and `getRecords` answers `notFound` for them.
+
+Every method here, and every other `tools.umbrae.private.*` method the app serves, follows [App methods](clients-and-apps.md#app-methods): it may answer `NotAdmitted` to an account the app doesn't serve at all, and a `limit` out of range is `InvalidRequest`.
 
 **Block notices.** The app decides each held record with `private_read(viewer, uri, rules, inputs, ctx)`, with hidden blocks folded into `ctx`:
 - **Shown:** the viewer passes the rules, the record counts (`interaction_counts`), and no block or list block runs either way between the viewer and its author.

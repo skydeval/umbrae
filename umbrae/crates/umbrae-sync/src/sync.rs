@@ -208,9 +208,49 @@ pub enum MissingSpace {
     /// Keep it unchanged, and retry.
     Keep,
     /// Stop serving it now, keep its copy, and retry: it may answer again.
+    /// A block list is the exception: it keeps applying ([`Self::applies`]).
     Unserved,
     /// Drop its copy.
     Drop,
+}
+
+impl MissingSpace {
+    /// Whether the held copy still takes effect: served, or for a block
+    /// space (`block_list`), still applied as blocks. A block list keeps
+    /// applying while unserved, until it's dropped, so a migration never
+    /// unblocks (fail closed).
+    pub fn applies(self, block_list: bool) -> bool {
+        match self {
+            MissingSpace::Keep => true,
+            MissingSpace::Unserved => block_list,
+            MissingSpace::Drop => false,
+        }
+    }
+}
+
+/// The `tools.umbrae.space.putDelegations` status for a handoff entry whose
+/// `authorizeSpaceSync`, or the sync after it, failed with `error`:
+/// - the host refused, with a 4xx other than 408 or 429 (no such space,
+///   `SpaceDeleted`, a spent, expired or foreign token, or `allowedApps`
+///   leaving the app out): `refused`, and the client fixes the cause and
+///   mints again;
+/// - anything else (a transport or resolution failure, a 5xx, a rate limit,
+///   or an answer that failed our checks): `unavailable`, and the client
+///   tries again later.
+///
+/// Either way the app keeps any copy it already holds, unless
+/// [`missing_space`] says to drop it: only `SpaceDeleted`, or `SpaceNotFound`
+/// for 72 hours after the authority's host changed.
+pub fn handoff_status(error: &SyncError) -> umbrae_lexicons::DelegationStatus {
+    use umbrae_lexicons::DelegationStatus;
+    match error {
+        SyncError::Xrpc { status, .. }
+            if (400..500).contains(status) && *status != 408 && *status != 429 =>
+        {
+            DelegationStatus::Refused
+        }
+        _ => DelegationStatus::Unavailable,
+    }
 }
 
 /// What a reader does when the space's host answers `error`. `moved`: the
@@ -1697,6 +1737,49 @@ mod tests {
         assert_eq!(
             missing_space(&SyncError::DigestMismatch, true, 0, 100 * h),
             MissingSpace::Keep
+        );
+        // A block list keeps applying while unserved; nothing applies once
+        // dropped.
+        assert!(MissingSpace::Keep.applies(false));
+        assert!(!MissingSpace::Unserved.applies(false));
+        assert!(MissingSpace::Unserved.applies(true));
+        assert!(!MissingSpace::Drop.applies(true));
+    }
+
+    #[test]
+    fn handoff_statuses_from_host_failures() {
+        use umbrae_lexicons::DelegationStatus;
+        let err = |status: u16, name: &str| SyncError::Xrpc {
+            status,
+            error: crate::error::XrpcName::new(name),
+        };
+        // The host refused: no space, deleted, a spent token, allowedApps.
+        for e in [
+            err(400, "SpaceNotFound"),
+            err(400, "SpaceDeleted"),
+            err(400, "InvalidDelegationToken"),
+            err(401, "InvalidToken"),
+            err(403, "Forbidden"),
+        ] {
+            assert_eq!(handoff_status(&e), DelegationStatus::Refused, "{e}");
+        }
+        // Transient: the host or the network.
+        for e in [
+            err(500, "InternalServerError"),
+            err(502, ""),
+            err(429, "RateLimitExceeded"),
+            err(408, ""),
+            SyncError::Malformed("credential"),
+            SyncError::CredentialMismatch,
+        ] {
+            assert_eq!(handoff_status(&e), DelegationStatus::Unavailable, "{e}");
+        }
+        // A refusal keeps what's held; only SpaceDeleted drops it.
+        let spent = err(400, "InvalidDelegationToken");
+        assert_eq!(missing_space(&spent, false, 0, 0), MissingSpace::Keep);
+        assert_eq!(
+            missing_space(&err(400, "SpaceDeleted"), false, 0, 0),
+            MissingSpace::Drop
         );
     }
 

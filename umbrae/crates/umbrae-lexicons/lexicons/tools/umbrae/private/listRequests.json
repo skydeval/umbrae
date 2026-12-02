@@ -52,6 +52,10 @@
         {
           "name": "AccountNotFound",
           "description": "The caller isn't a private account this app serves."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     },

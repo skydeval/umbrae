@@ -195,8 +195,8 @@ pub fn profile_space(owner: &str) -> Result<SpaceRef, UriError> {
 /// An account's block space: its hidden blocks (native
 /// `app.bsky.graph.block` records) and nothing else. Create it with
 /// [`only_me_policy`] before the first block. The owner hands it to every
-/// app that gates its hidden content, on its delegation, and to community
-/// apps through `tools.umbrae.community.registerBlocks`; see
+/// app that gates its hidden content, community apps included, with
+/// `tools.umbrae.space.putDelegations` ([`crate::handoff`]); see
 /// [`crate::access::hidden_blocks`].
 pub fn blocks_space(owner: &str) -> Result<SpaceRef, UriError> {
     SpaceRef::new(owner, SPACE_TYPE, BLOCKS_SKEY)

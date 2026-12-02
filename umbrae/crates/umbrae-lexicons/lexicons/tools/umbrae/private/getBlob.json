@@ -30,6 +30,10 @@
         {
           "name": "BlobNotFound",
           "description": "No record the viewer may see refers to it, or the app can't fetch it."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

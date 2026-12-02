@@ -44,6 +44,7 @@
 //! from views; it is never an error for the space as a whole.
 
 mod community;
+mod delegation;
 mod labeler;
 mod list;
 mod migrate;
@@ -57,6 +58,7 @@ pub use community::{
     community_skey, is_community_skey, CommunityRef, Feed, FeedGenerator, ListSubscription,
     MAX_FEEDS_PER_POST, MAX_FEED_AUTHORS,
 };
+pub use delegation::DelegationStatus;
 pub use migrate::upgrade_space_uris;
 
 pub use labeler::{
@@ -117,12 +119,43 @@ pub const COMMUNITY_LIST_MEMBERS: &str = "tools.umbrae.community.listMembers";
 pub const COMMUNITY_DECIDE: &str = "tools.umbrae.community.decide";
 pub const COMMUNITY_INVITE: &str = "tools.umbrae.community.invite";
 pub const COMMUNITY_REMOVE: &str = "tools.umbrae.community.remove";
+pub const COMMUNITY_CANCEL_INVITATION: &str = "tools.umbrae.community.cancelInvitation";
 pub const COMMUNITY_LIST_MINE: &str = "tools.umbrae.community.listMyCommunities";
 pub const COMMUNITY_REGISTER_SPACE: &str = "tools.umbrae.community.registerSpace";
 pub const COMMUNITY_REGISTER_PROFILE: &str = "tools.umbrae.community.registerProfile";
-/// Shared community definitions: `#communityRef`, `#unavailablePost` and
-/// `#blockedPost`.
+/// Community reading methods, served by a community's managing app.
+pub const COMMUNITY_GET_TIMELINE: &str = "tools.umbrae.community.getTimeline";
+pub const COMMUNITY_GET_FEED_POSTS: &str = "tools.umbrae.community.getFeedPosts";
+pub const COMMUNITY_GET_POST_THREAD: &str = "tools.umbrae.community.getPostThread";
+pub const COMMUNITY_LIST_INTERACTIONS: &str = "tools.umbrae.community.listInteractions";
+pub const COMMUNITY_LIST_RECORDS: &str = "tools.umbrae.community.listRecords";
+pub const COMMUNITY_GET_RECORDS: &str = "tools.umbrae.community.getRecords";
+pub const COMMUNITY_GET_BLOB: &str = "tools.umbrae.community.getBlob";
+/// The delegation handoff, served by any app that reads spaces on someone's
+/// behalf. It replaces `registerProfile` and `registerBlocks`.
+pub const SPACE_PUT_DELEGATIONS: &str = "tools.umbrae.space.putDelegations";
+/// The conventional id of an app's Umbrae service entry: an app new to
+/// Umbrae serves every `tools.umbrae.*` app method at `#umbrae_app`. A
+/// service ref names whatever id the app publishes, and clients use the ref
+/// as given.
+pub const APP_SERVICE_ID: &str = "umbrae_app";
+/// The error every app method may answer (403): the app doesn't serve this
+/// account at all, bans included.
+pub const NOT_ADMITTED: &str = "NotAdmitted";
+/// Shared community definitions: `#communityRef`, `#unavailablePost`,
+/// `#blockedPost` and the reading views.
 pub const COMMUNITY_DEFS: &str = "tools.umbrae.community.defs";
+/// The reading views' `$type`s, in `tools.umbrae.community.defs`.
+pub const POST_VIEW: &str = "tools.umbrae.community.defs#postView";
+pub const EMBEDDED_POST: &str = "tools.umbrae.community.defs#embeddedPost";
+pub const REPLY_CONTEXT: &str = "tools.umbrae.community.defs#replyContext";
+pub const DETACHED_POST: &str = "tools.umbrae.community.defs#detachedPost";
+pub const FEED_ITEM: &str = "tools.umbrae.community.defs#item";
+pub const REASON_REPOST: &str = "tools.umbrae.community.defs#reasonRepost";
+pub const THREAD_NODE: &str = "tools.umbrae.community.defs#threadNode";
+/// The shared record and not-found items, as unions name them.
+pub const RECORD_VIEW: &str = "tools.umbrae.private.getRecords#record";
+pub const NOT_FOUND_VIEW: &str = "tools.umbrae.private.getRecords#notFound";
 /// The placeholder a community app shows for a post the viewer can't see.
 pub const UNAVAILABLE_POST: &str = "tools.umbrae.community.defs#unavailablePost";
 /// The block notice for a hidden post, shown to the two parties of a block,
@@ -353,6 +386,10 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/community/remove.json"),
     ),
     (
+        COMMUNITY_CANCEL_INVITATION,
+        include_str!("../lexicons/tools/umbrae/community/cancelInvitation.json"),
+    ),
+    (
         COMMUNITY_LIST_MINE,
         include_str!("../lexicons/tools/umbrae/community/listMyCommunities.json"),
     ),
@@ -371,6 +408,38 @@ pub const LEXICONS: &[(&str, &str)] = &[
     (
         COMMUNITY_DEFS,
         include_str!("../lexicons/tools/umbrae/community/defs.json"),
+    ),
+    (
+        COMMUNITY_GET_TIMELINE,
+        include_str!("../lexicons/tools/umbrae/community/getTimeline.json"),
+    ),
+    (
+        COMMUNITY_GET_FEED_POSTS,
+        include_str!("../lexicons/tools/umbrae/community/getFeedPosts.json"),
+    ),
+    (
+        COMMUNITY_GET_POST_THREAD,
+        include_str!("../lexicons/tools/umbrae/community/getPostThread.json"),
+    ),
+    (
+        COMMUNITY_LIST_INTERACTIONS,
+        include_str!("../lexicons/tools/umbrae/community/listInteractions.json"),
+    ),
+    (
+        COMMUNITY_LIST_RECORDS,
+        include_str!("../lexicons/tools/umbrae/community/listRecords.json"),
+    ),
+    (
+        COMMUNITY_GET_RECORDS,
+        include_str!("../lexicons/tools/umbrae/community/getRecords.json"),
+    ),
+    (
+        COMMUNITY_GET_BLOB,
+        include_str!("../lexicons/tools/umbrae/community/getBlob.json"),
+    ),
+    (
+        SPACE_PUT_DELEGATIONS,
+        include_str!("../lexicons/tools/umbrae/space/putDelegations.json"),
     ),
     (
         ACTOR_GET_PROFILE,
@@ -570,11 +639,21 @@ mod tests {
         };
         assert_eq!(
             errors(PRIVATE_REQUEST_FOLLOW),
-            ["AccountNotFound", "NotAllowed", "BlockedByActor"]
+            [
+                "AccountNotFound",
+                "NotAllowed",
+                "BlockedByActor",
+                NOT_ADMITTED
+            ]
         );
         assert_eq!(
             errors(PRIVATE_LIST_RECORDS),
-            ["AccountNotFound", "BlockedActor", "BlockedByActor"]
+            [
+                "AccountNotFound",
+                "BlockedActor",
+                "BlockedByActor",
+                NOT_ADMITTED
+            ]
         );
         let records: Value = serde_json::from_str(get(PRIVATE_GET_RECORDS).unwrap()).unwrap();
         assert_eq!(
@@ -807,7 +886,7 @@ mod tests {
         let out = &main["output"]["schema"];
         assert_eq!(out["required"], serde_json::json!(["admitting"]));
         assert_eq!(out["properties"]["admitting"]["items"]["format"], "did");
-        assert!(main["errors"].is_null());
+        assert_eq!(main["errors"][0]["name"], NOT_ADMITTED);
 
         // getTimeline: limit 1 to 100, default 50, and a cursor; items of
         // {record, sortAt}, with the shared record def.
@@ -928,5 +1007,285 @@ mod tests {
         assert_eq!(input["properties"]["seenAt"]["format"], "datetime");
         let out = &main["output"]["schema"];
         assert_eq!(out["properties"], serde_json::json!({}));
+    }
+
+    fn doc(nsid: &str) -> Value {
+        serde_json::from_str(get(nsid).unwrap_or_else(|| panic!("{nsid} is listed"))).unwrap()
+    }
+
+    /// Every method an app serves, by family.
+    const APP_METHODS: &[&str] = &[
+        COMMUNITY_GET,
+        COMMUNITY_JOIN,
+        COMMUNITY_LEAVE,
+        COMMUNITY_LIST_MEMBERS,
+        COMMUNITY_DECIDE,
+        COMMUNITY_INVITE,
+        COMMUNITY_REMOVE,
+        COMMUNITY_CANCEL_INVITATION,
+        COMMUNITY_LIST_MINE,
+        COMMUNITY_REGISTER_SPACE,
+        COMMUNITY_REGISTER_PROFILE,
+        COMMUNITY_REGISTER_BLOCKS,
+        COMMUNITY_GET_TIMELINE,
+        COMMUNITY_GET_FEED_POSTS,
+        COMMUNITY_GET_POST_THREAD,
+        COMMUNITY_LIST_INTERACTIONS,
+        COMMUNITY_LIST_RECORDS,
+        COMMUNITY_GET_RECORDS,
+        COMMUNITY_GET_BLOB,
+        SPACE_PUT_DELEGATIONS,
+        ACTOR_GET_PROFILE,
+        ACTOR_GET_PROFILE_BLOB,
+        ACTOR_GET_RELATIONSHIPS,
+        FEED_GET_SKELETON,
+        PRIVATE_REGISTER,
+        PRIVATE_UNREGISTER,
+        PRIVATE_REQUEST_FOLLOW,
+        PRIVATE_WITHDRAW_REQUEST,
+        PRIVATE_UNFOLLOW,
+        PRIVATE_LIST_REQUESTS,
+        PRIVATE_GET_ACCESS,
+        PRIVATE_LIST_RECORDS,
+        PRIVATE_GET_RECORDS,
+        PRIVATE_LIST_INTERACTIONS,
+        PRIVATE_GET_BLOB,
+        PRIVATE_GET_ADMITTING,
+        PRIVATE_GET_TIMELINE,
+        PRIVATE_LIST_NOTIFICATIONS,
+        PRIVATE_GET_UNREAD_COUNT,
+        PRIVATE_UPDATE_SEEN,
+    ];
+
+    #[test]
+    fn every_app_method_may_answer_not_admitted() {
+        for nsid in APP_METHODS {
+            let v = doc(nsid);
+            let errors = v["defs"]["main"]["errors"].as_array().unwrap();
+            assert!(errors.iter().any(|e| e["name"] == NOT_ADMITTED), "{nsid}");
+        }
+        // Every method in the documents is either an app's or the PDS's
+        // native move.
+        for (nsid, d) in LEXICONS {
+            let v: Value = serde_json::from_str(d).unwrap();
+            let ty = v["defs"]["main"]["type"].as_str().unwrap_or_default();
+            if ty == "query" || ty == "procedure" {
+                assert!(
+                    APP_METHODS.contains(nsid) || *nsid == PRIVATE_MOVE,
+                    "{nsid}"
+                );
+            }
+        }
+        assert!(doc(PRIVATE_MOVE)["defs"]["main"]["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["name"] != NOT_ADMITTED));
+    }
+
+    /// Every `ref` and union member of a document resolves to a definition
+    /// in these documents, or in the upstream ones they name.
+    #[test]
+    fn view_references_resolve() {
+        fn refs(v: &Value, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => {
+                    if m.get("type").and_then(Value::as_str) == Some("ref") {
+                        out.push(m["ref"].as_str().unwrap().to_owned());
+                    }
+                    if m.get("type").and_then(Value::as_str) == Some("union") {
+                        for r in m["refs"].as_array().unwrap() {
+                            out.push(r.as_str().unwrap().to_owned());
+                        }
+                    }
+                    m.values().for_each(|x| refs(x, out));
+                }
+                Value::Array(a) => a.iter().for_each(|x| refs(x, out)),
+                _ => {}
+            }
+        }
+        for nsid in [
+            COMMUNITY_DEFS,
+            COMMUNITY_GET_TIMELINE,
+            COMMUNITY_GET_FEED_POSTS,
+            COMMUNITY_GET_POST_THREAD,
+            COMMUNITY_LIST_INTERACTIONS,
+            COMMUNITY_LIST_RECORDS,
+            COMMUNITY_GET_RECORDS,
+            COMMUNITY_GET_BLOB,
+            SPACE_PUT_DELEGATIONS,
+        ] {
+            let mut out = Vec::new();
+            refs(&doc(nsid), &mut out);
+            for r in out {
+                let (d, name) = match r.split_once('#') {
+                    Some(("", n)) => (nsid.to_owned(), n.to_owned()),
+                    Some((d, n)) => (d.to_owned(), n.to_owned()),
+                    None => (r.clone(), "main".to_owned()),
+                };
+                // The one upstream definition the views use.
+                if d == "com.atproto.label.defs" {
+                    assert_eq!(name, "label", "{nsid}: {r}");
+                    continue;
+                }
+                assert!(doc(&d)["defs"][&name].is_object(), "{nsid}: {r}");
+            }
+        }
+        // The `$type` constants name real definitions.
+        for ty in [
+            POST_VIEW,
+            EMBEDDED_POST,
+            REPLY_CONTEXT,
+            DETACHED_POST,
+            FEED_ITEM,
+            REASON_REPOST,
+            THREAD_NODE,
+            RECORD_VIEW,
+            NOT_FOUND_VIEW,
+        ] {
+            let (d, name) = ty.split_once('#').unwrap();
+            assert!(doc(d)["defs"][name].is_object(), "{ty}");
+        }
+    }
+
+    #[test]
+    fn community_reading_shapes() {
+        let params = |nsid: &str| doc(nsid)["defs"]["main"]["parameters"].clone();
+        // Every list: limit 1 to 100, default 50, and a cursor in and out.
+        for nsid in [
+            COMMUNITY_GET_TIMELINE,
+            COMMUNITY_GET_FEED_POSTS,
+            COMMUNITY_LIST_INTERACTIONS,
+            COMMUNITY_LIST_RECORDS,
+            PRIVATE_LIST_RECORDS,
+            PRIVATE_LIST_INTERACTIONS,
+        ] {
+            let p = params(nsid);
+            let limit = &p["properties"]["limit"];
+            assert_eq!(
+                (&limit["minimum"], &limit["maximum"], &limit["default"]),
+                (&1.into(), &100.into(), &50.into()),
+                "{nsid}"
+            );
+            assert_eq!(p["properties"]["cursor"]["type"], "string", "{nsid}");
+            let out = &doc(nsid)["defs"]["main"]["output"]["schema"];
+            assert_eq!(out["properties"]["cursor"]["type"], "string", "{nsid}");
+        }
+        assert!(params(COMMUNITY_GET_TIMELINE)["required"].is_null());
+        assert_eq!(
+            params(COMMUNITY_LIST_RECORDS)["required"],
+            serde_json::json!(["key", "collection"])
+        );
+        let t = params(COMMUNITY_GET_POST_THREAD);
+        assert_eq!(t["required"], serde_json::json!(["uri"]));
+        let (depth, height) = (&t["properties"]["depth"], &t["properties"]["parentHeight"]);
+        assert_eq!(
+            (&depth["minimum"], &depth["maximum"], &depth["default"]),
+            (&0.into(), &10.into(), &6.into())
+        );
+        assert_eq!(
+            (&height["minimum"], &height["maximum"], &height["default"]),
+            (&0.into(), &100.into(), &80.into())
+        );
+        let uris = &params(COMMUNITY_GET_RECORDS)["properties"]["uris"];
+        assert_eq!(uris["maxLength"], 25);
+        assert_eq!(
+            doc(COMMUNITY_GET_RECORDS)["defs"]["main"]["output"]["schema"]["properties"]["records"]
+                ["items"]["refs"],
+            serde_json::json!([POST_VIEW, RECORD_VIEW, NOT_FOUND_VIEW, BLOCKED_POST])
+        );
+        assert_eq!(
+            doc(COMMUNITY_GET_BLOB)["defs"]["main"]["output"]["encoding"],
+            "*/*"
+        );
+
+        // The views.
+        let defs = doc(COMMUNITY_DEFS);
+        let d = &defs["defs"];
+        assert_eq!(
+            d["postView"]["required"],
+            serde_json::json!([
+                "record",
+                "sortAt",
+                "community",
+                "replyCount",
+                "likeCount",
+                "repostCount",
+                "quoteCount"
+            ])
+        );
+        assert_eq!(
+            d["postView"]["properties"]["quote"]["refs"],
+            serde_json::json!([
+                "#embeddedPost",
+                "#unavailablePost",
+                "#blockedPost",
+                "#detachedPost"
+            ])
+        );
+        for k in ["root", "parent"] {
+            assert_eq!(
+                d["replyContext"]["properties"][k]["refs"],
+                serde_json::json!(["#embeddedPost", "#unavailablePost", "#blockedPost"])
+            );
+        }
+        // A placeholder carries no URI; a detached quote does.
+        assert_eq!(d["unavailablePost"]["properties"], serde_json::json!({}));
+        assert_eq!(d["detachedPost"]["properties"]["detached"]["const"], true);
+        assert_eq!(
+            d["threadNode"]["properties"]["post"]["refs"],
+            serde_json::json!(["#postView", "#unavailablePost", "#blockedPost"])
+        );
+        assert_eq!(d["threadNode"]["required"], serde_json::json!(["post"]));
+        assert_eq!(d["item"]["required"], serde_json::json!(["post", "sortAt"]));
+        assert_eq!(
+            d["reasonRepost"]["properties"]["record"]["ref"],
+            RECORD_VIEW
+        );
+        // No bookmark state: bookmarks sit in only-me.
+        assert!(d["postViewerState"]["properties"]["bookmarked"].is_null());
+    }
+
+    #[test]
+    fn the_handoff_shape() {
+        let v = doc(SPACE_PUT_DELEGATIONS);
+        let main = &v["defs"]["main"];
+        assert_eq!(main["type"], "procedure");
+        let input = &main["input"]["schema"];
+        assert_eq!(input["required"], serde_json::json!(["delegations"]));
+        assert_eq!(input["properties"]["delegations"]["maxLength"], 25);
+        assert!(input["properties"]["delegations"]["minLength"].is_null());
+        let entry = &v["defs"]["entry"];
+        assert_eq!(entry["required"], serde_json::json!(["space"]));
+        assert_eq!(entry["properties"]["withdraw"]["type"], "boolean");
+        let out = &main["output"]["schema"];
+        assert_eq!(
+            out["required"],
+            serde_json::json!(["results", "wanted", "callAgainBy"])
+        );
+        assert_eq!(out["properties"]["wanted"]["maxLength"], 25);
+        assert_eq!(out["properties"]["callAgainBy"]["format"], "datetime");
+        assert_eq!(out["properties"]["appClientId"]["format"], "uri");
+        let known: Vec<&str> = v["defs"]["result"]["properties"]["status"]["knownValues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect();
+        let ours: Vec<&str> = DelegationStatus::ALL.iter().map(|s| s.as_str()).collect();
+        assert_eq!(known, ours);
+        for s in DelegationStatus::ALL {
+            assert_eq!(DelegationStatus::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(DelegationStatus::parse("OK"), None);
+        // The folded methods say they're deprecated, and name the handoff.
+        for nsid in [COMMUNITY_REGISTER_PROFILE, COMMUNITY_REGISTER_BLOCKS] {
+            let d = doc(nsid)["defs"]["main"]["description"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert!(d.starts_with("Deprecated"), "{nsid}");
+            assert!(d.contains(SPACE_PUT_DELEGATIONS), "{nsid}");
+        }
     }
 }

@@ -46,6 +46,10 @@
         {
           "name": "ProfileNotFound",
           "description": "No profile, not one the viewer may see, or not one this app holds. The same answer for all three."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

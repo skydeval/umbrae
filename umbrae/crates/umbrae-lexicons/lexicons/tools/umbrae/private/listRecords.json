@@ -22,6 +22,12 @@
             "format": "nsid",
             "description": "One of the private space's collections."
           },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50
+          },
           "cursor": {
             "type": "string"
           }
@@ -60,6 +66,10 @@
         {
           "name": "BlockedByActor",
           "description": "The account blocks the caller, publicly or hidden."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

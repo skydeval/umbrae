@@ -34,6 +34,10 @@
         {
           "name": "BlobNotFound",
           "description": "Neither the profile nor a current status refers to this blob, or the app can't fetch it."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
         }
       ]
     }

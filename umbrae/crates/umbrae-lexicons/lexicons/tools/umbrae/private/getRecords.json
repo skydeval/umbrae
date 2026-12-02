@@ -42,11 +42,17 @@
             }
           }
         }
-      }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
     },
     "record": {
       "type": "object",
-      "description": "A record, raw. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost, or #blockedPost by the same rule as getRecords' own items.",
+      "description": "A record. Its value is the stored record, except where the serving method says references the viewer can't follow are removed, as the tools.umbrae.community.* methods always do; the private methods serve it as stored. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost, or #blockedPost by the same rule as getRecords' own items.",
       "required": [
         "uri",
         "cid",

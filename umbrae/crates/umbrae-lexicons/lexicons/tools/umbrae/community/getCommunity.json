@@ -62,7 +62,7 @@
             "appClientId": {
               "type": "string",
               "format": "uri",
-              "description": "The app's OAuth client ID: the URL of its client metadata, which publishes a JWKS. The app syncs members' community spaces with an attestation for this client, and a profile space limited by allowedApps must list it before the owner calls registerProfile."
+              "description": "The app's OAuth client ID: the URL of its client metadata, which publishes a JWKS. The app syncs members' community spaces with an attestation for this client, and a profile space limited by allowedApps must list it before the owner hands it the profile with tools.umbrae.space.putDelegations."
             },
             "viewer": {
               "type": "ref",

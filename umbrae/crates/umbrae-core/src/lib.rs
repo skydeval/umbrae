@@ -9,6 +9,7 @@
 
 pub mod cid;
 pub mod commit;
+pub mod cursor;
 pub mod didkey;
 pub mod drisl;
 pub mod httpsig;

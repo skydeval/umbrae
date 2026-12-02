@@ -1,0 +1,59 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.cancelInvitation",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Withdraw a pending invitation, as if it had never been sent: the account is left a stranger to the community, with no removal recorded, so it can be invited again or join an open community. The app marks the invitation withdrawn wherever it shows it to that account. Use remove for a member. Moderators only: the accounts its managing app names. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Any managing app may serve it: a serving app, or a PDS that manages its own communities.",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "key",
+            "did"
+          ],
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 63,
+              "description": "The community's key within this app."
+            },
+            "did": {
+              "type": "string",
+              "format": "did",
+              "description": "The invited account."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [],
+          "properties": {}
+        }
+      },
+      "errors": [
+        {
+          "name": "CommunityNotFound",
+          "description": "Not a community this managing app manages."
+        },
+        {
+          "name": "NotAllowed",
+          "description": "The caller lacks the role this needs."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The managing app doesn't admit this account."
+        },
+        {
+          "name": "InvitationNotPending",
+          "description": "The account has no pending invitation: it was never invited, has already joined or declined, or was removed."
+        }
+      ]
+    }
+  }
+}

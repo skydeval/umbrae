@@ -1,0 +1,61 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.community.getPostThread",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A thread around one post. The anchor is a postView, or a blockedPost (with no parents or replies) where a block between the viewer and its author is the only thing hiding it. Parents follow each post's stored reply.parent as the app holds it, up to parentHeight; an ancestor the viewer can't see is an unavailablePost node, or a blockedPost one where only a block hides it, and the chain continues above it while the app holds the parents. It stops at a parent the app doesn't hold, which is itself a placeholder. Replies, from every writer's space in the community, go to depth levels, oldest first, at most 50 per node, with moreReplies when a node has more. A reply the viewer can't see is left out, unless it has visible replies of its own: then it's an unavailablePost node holding them, or a blockedPost node where only a block hides it. Served by the community's managing app, at the service its ref's app names, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the ref's app. Rules are checked live on every call and page; a moderator gets the answer any member gets.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "uri"
+        ],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "description": "The post's at:space URI."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 6,
+            "description": "How many levels of replies."
+          },
+          "parentHeight": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 80,
+            "description": "How many ancestors."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "thread"
+          ],
+          "properties": {
+            "thread": {
+              "type": "ref",
+              "ref": "tools.umbrae.community.defs#threadNode"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound",
+          "description": "Missing, or hidden from the caller by anything but a block alone: the two look the same."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}
