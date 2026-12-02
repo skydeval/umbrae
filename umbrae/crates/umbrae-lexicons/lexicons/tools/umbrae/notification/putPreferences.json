@@ -1,0 +1,53 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.notification.putPreferences",
+  "defs": {
+    "main": {
+      "type": "procedure",
+      "description": "Tell an app the caller's new-post level, for subscribed-post notifications at an app that doesn't read the caller's only-me space (where it does, the tools.umbrae.notificationPrefs record there governs, and the app stores what it's sent without letting it govern). The client reads the record fresh from its only-me immediately before every send, never from a cache, and sends its newPosts (off for a missing record). The app parses it as the record's newPosts is read (an unknown value is off), and keeps the levels it receives, each taking effect at its receipt; the last call received wins, and no client clock is compared. A level expires: every call renews it, and one not sent again by callAgainBy (plus the app's own grace) reads as off from then on, with no backfill. A client calls it at its serving apps, the community apps it polls, and any app whose tools.umbrae.space.listSpaces lists a group or followers space for it: after every write to the record, after joining a community, at its first poll of such an app in each session, and by callAgainBy. It reveals the caller's level to those apps and nothing to anyone else. An app with nothing a level could cover for the caller stores nothing, and answers the same. Served and authenticated as tools.umbrae.notification.listNotifications (lxm this method).",
+      "input": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "newPosts"
+          ],
+          "properties": {
+            "newPosts": {
+              "type": "string",
+              "maxLength": 64,
+              "knownValues": [
+                "off",
+                "groups",
+                "all"
+              ],
+              "description": "As tools.umbrae.notificationPrefs's newPosts: groups covers the group and followers spaces the app serves the caller; all covers those and the communities the app manages."
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "callAgainBy"
+          ],
+          "properties": {
+            "callAgainBy": {
+              "type": "string",
+              "format": "datetime",
+              "description": "Send the level again by then, or it reads as off. The app's choice, never less than 7 days ahead."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

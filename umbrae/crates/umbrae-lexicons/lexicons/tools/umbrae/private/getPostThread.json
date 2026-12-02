@@ -1,0 +1,127 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.getPostThread",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A thread around one of the posts held in a private space, for a viewer who passes the owner's rules: plain thread assembly. The anchor, in either form (an owner's public alias maps to its at:space form where the post is held), is a threadPost; a blockedPost alone, with no parents or replies, where a block between the viewer and its author is the only thing hiding it; anything else, including a public record not held in the space, is RecordNotFound. Parents follow each post's stored reply.parent up to parentHeight: a held parent is a threadPost, a blockedPost where only a block hides it, or else an unavailablePost, and the chain continues above it while the app holds the parents. A public parent is a publicPost and ends the chain (a blockedPost instead where the app knows of a block between the viewer and its author); only the owner's own posts reach one. A deleted parent is a placeholder whose replies stay, as in atproto, and the chain stops there. Replies go to depth levels, oldest first, at most 50 per node, with moreReplies when a node has more or the app stopped under it at its own work bound: in-space replies the viewer may see, a hidden reply with visible replies as a placeholder node holding them, and public replies naming the node, in either form, as publicPost nodes where no block the app knows of stands between the viewer and their author. A publicPost reply node carries, as its own replies, the held posts whose stored reply.parent is that public record (the owner answering a public reply), by the same rules, paging and depth. The app applies no gates: the client applies the threadgates and postgates it reads with tools.umbrae.private.getRecords. Values have the references the viewer can't follow removed. Served and authenticated as tools.umbrae.private.getRecords. Rules are checked live on every call; a moderator gets the ordinary answer.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "uri"
+        ],
+        "properties": {
+          "uri": {
+            "type": "string",
+            "description": "The post, in either form: its at:space URI or its owner's public at:// alias."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "default": 6,
+            "description": "How many levels of replies."
+          },
+          "parentHeight": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "default": 80,
+            "description": "How many ancestors."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "thread"
+          ],
+          "properties": {
+            "thread": {
+              "type": "ref",
+              "ref": "#threadNode"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "RecordNotFound",
+          "description": "Missing, not held in a private space this app serves, or not one the caller may see: all look the same."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    },
+    "threadNode": {
+      "type": "object",
+      "description": "One node of a private thread. A placeholder keeps its place in the chain, and the node around it carries the links.",
+      "required": [
+        "post"
+      ],
+      "properties": {
+        "post": {
+          "type": "union",
+          "refs": [
+            "#threadPost",
+            "tools.umbrae.community.defs#unavailablePost",
+            "tools.umbrae.community.defs#blockedPost",
+            "#publicPost"
+          ]
+        },
+        "parent": {
+          "type": "ref",
+          "ref": "#threadNode"
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#threadNode"
+          },
+          "description": "Direct replies, oldest first, at most 50."
+        },
+        "moreReplies": {
+          "type": "boolean",
+          "description": "The node has more direct replies than replies holds, or the app stopped under it at its own work bound. Page them with tools.umbrae.private.listInteractions."
+        }
+      }
+    },
+    "threadPost": {
+      "type": "object",
+      "description": "A post held in the private space that the viewer may see.",
+      "required": [
+        "record",
+        "sortAt"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record",
+          "description": "The post, with the references the viewer can't follow removed."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "publicPost": {
+      "type": "object",
+      "description": "A public record, which the client hydrates from the public network. As a parent it ends the chain, and the client continues it with app.bsky.feed.getPostThread. As a reply, its node's replies are only the held posts whose stored parent it is; the client gets the public replies under it from the public network. Where it doesn't hydrate (deleted, or moved out), the client shows a placeholder.",
+      "required": [
+        "uri"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "format": "at-uri"
+        }
+      }
+    }
+  }
+}

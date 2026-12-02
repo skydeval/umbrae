@@ -101,11 +101,11 @@ Every app that serves or manages Umbrae spaces (a serving app, a private account
 - **A full page** (`limit` items) carries a cursor: the position of the last item returned. **A short page** carries one only when the app stopped at its own work bound before filling it: the last position it examined, which may be an item it left out, so that cursor is **sealed**, encrypted and authenticated, bound to the caller and the method (`umbrae_core::cursor`). Otherwise a short page is the end. The app fills pages from further down the list however much it filters, so a cursor's presence never depends on what the caller can't see, and a heavily filtered list doesn't make every call scan everything (`fill_page`).
 - **A malformed or unopenable cursor** is `InvalidRequest`, as is a `limit` outside 1 to 100 (default 50) or any other out-of-range parameter: limits refuse, never clamp.
 - **Order:** `sortAt` is the earlier of the record's `createdAt` and the app's first sighting of it (`sort_at`), served to the millisecond; lists run by `(sortAt, uri)`, descending.
-- **The private surface** keeps its shipped cursor rule (a cursor exactly on a full page) until Umbrae's next minor release, which moves it to this one.
+- **The private surface** follows the same rule since 0.11.0, `getTimeline` included.
 
 ### The delegation handoff
 
-`tools.umbrae.space.putDelegations` hands an app delegation tokens for the spaces it reads on the caller's behalf, at any app that does. It replaces `tools.umbrae.community.registerProfile` and `registerBlocks`, which are deprecated and served as thin wrappers over one entry until Umbrae's next minor release.
+`tools.umbrae.space.putDelegations` hands an app delegation tokens for the spaces it reads on the caller's behalf, at any app that does. It replaced `tools.umbrae.community.registerProfile` and `registerBlocks`, removed in 0.11.0.
 
 - **Input:** `{delegations: [{space, token?, withdraw?}]}`, 0 to 25 entries, each exactly one of a token (from `getDelegationToken`) and `withdraw: true`. An empty list just polls. Duplicates fold: one result per distinct space, from its first entry.
 - **Output:** `{results: [{space, status}], wanted, callAgainBy, appClientId?}`.
@@ -129,6 +129,42 @@ Every app that serves or manages Umbrae spaces (a serving app, a private account
 - **`callAgainBy`:** when to call again, the app's choice within its credentials' lifetimes. The app's time budget, concurrency and margin are its own, and its documentation names them.
 - **When a client calls it:** after every write to its profile or block space, at each serving app it uses and at the app of every community its profile names before or after the write (profile) or where it's a member (blocks); after joining or rejoining a community; after migrating, for every space it delegates; at `callAgainBy`; and when `wanted` lists a space it would hand that app. A serving app holding the owner's OAuth session may mint the tokens itself instead.
 - **A community app** takes `profile` and `blocks` only, from members of one of its communities (`community_app_takes`), and `notWanted` from anyone else. It keeps them only while the owner is a member, and holds none after that until the next handoff. An app that is also the owner's serving app keeps what it holds in that role.
+
+### Reading surfaces, by space kind
+
+| Space | Read through | At |
+|---|---|---|
+| a group or followers space | `tools.umbrae.space.*`, or directly with the member's own credential | the client's serving app, or any app it handed the space to |
+| only-me | `tools.umbrae.space.*` (served to its authority alone, unredacted), or directly | the owner's serving app |
+| an everyone space | `tools.umbrae.space.*` | the `managingApp` of the space's published policy, only |
+| a community space | `tools.umbrae.community.*` | the community's app |
+| a private space | `tools.umbrae.private.*` | the private account's `servingApp` |
+| the profile space | `tools.umbrae.actor.getProfile`, `getProfiles` | the viewer's serving app |
+
+- **`tools.umbrae.space.*`:** `getTimeline {space?, actor?}`, `getPostThread`, `listInteractions {subject}`, `listRecords {space, collection}`, `getRecords`, `getBlob` and `listSpaces {kind?}`, with the views in `tools.umbrae.space.defs`. An app serves a group or followers space only from a fresh copy (an unexpired credential, and a last sync that succeeded), to its authority and the current members with `read` in that copy's member list (`serves_space`, `is_fresh`). Anyone else gets `SpaceNotFound`, exactly as for a missing space. A removed member stops being served within the app's notification delay, and never later than the credential that last synced it expires. `listSpaces` lists only spaces the caller is a member or authority of, never someone else's everyone space.
+- **A public subject:** `tools.umbrae.space.listInteractions` also takes a public `at://` record, and lists the hidden quotes of it in the spaces the app serves the caller (`public_quote_listed`), never from others; a public post whose postgate disables quoting, or whose postgate the app doesn't know yet, has its hidden quotes detached and left out.
+- **Who can reply:** post views carry `replyGate {allow}` (the root's rule kinds) and `viewer.replyDisabled`, computed from exactly the inputs the app enforces with (`effective_reply_kinds`, `gate_admits`). On the private surface, the client reads the gates with `getRecords` and decides itself.
+- **Replies to public posts:** clients don't write a hidden reply to a public post into an Umbrae space; validation refuses it and no app serves it. Where a user would reply to a public post into an audience, the client offers to quote the post into the space instead. A private account's own replies go into its private space, as before.
+- **Batch profiles:** `tools.umbrae.actor.getProfiles {actors}` (1 to 25 DIDs) answers each as `getProfile` would, with `#notFound {did}` wherever `getProfile` answers `ProfileNotFound`, a block either way included; a client tells a block apart with `getRelationships`.
+
+### Notifications
+
+One surface at every app, `tools.umbrae.notification.*`, covers everything that app serves: private spaces, the community spaces it manages, and the group, followers, only-me and everyone spaces it serves.
+
+| Method | Input | Output |
+|---|---|---|
+| `listNotifications` | `limit?`, `cursor?`, `reasons?` | `{notifications, cursor?, seenAt?}` |
+| `getUnreadCount` | none | `{count, lowerBound?}`, at most 1000 |
+| `updateSeen` | `{seenAt}` | `{}` |
+| `putPreferences` | `{newPosts}` | `{callAgainBy}` |
+
+- **Reasons:** `like`, `repost`, `reply`, `quote`, `mention`, `subscribed-post`, `follow-request`, `follow-approved`, `join-request`, `invite` and `join-approved`. One per record and recipient: `reply` over `quote` over `mention` over `subscribed-post`. In community and Umbrae spaces, a `reply` goes to the parent's author and the derived root's (`space_notify_targets`), never a root the record merely claims on a held chain.
+- **Shown only while the read would show the record** to the recipient now (`record_notification_shown`): a mention notifies only accounts that may read the space, a public author quoted in a group it isn't in gets nothing, and a removed member loses every notification from the space. Gates apply there too; in a private space, as before, gates are the client's.
+- **`getUnreadCount`** stops at 1000 unread items, and at the app's own work bound over the candidates it examines (`count_unread`), so a flood of items the caller can't see never makes it scan without bound. `lowerBound` says the count may be higher; clients show it as "N+".
+- **`putPreferences`** sends the new-post level (`tools.umbrae.notificationPrefs`' `newPosts`) to an app that doesn't read the caller's only-me. The client reads the record fresh before every send, and calls at its serving apps, the community apps it polls, and any app whose `listSpaces` lists a group or followers space for it: after every write to the record, after joining a community, at its first poll of such an app in each session, and by `callAgainBy` (never less than 7 days ahead). A level not sent again reads as `off` there, with no backfill.
+- **Which apps to poll:** every distinct app among its serving apps, the private-account apps the private surface lists, the `app` of every community `listMyCommunities` returns, the app of every community invite link it followed and hasn't answered, the apps where it moderates, the apps it handed a group or followers space to, and the managing app of its own everyone space.
+- **Merging** with `app.bsky.notification.listNotifications` by `indexedAt`: dedup a record by `uri`, keeping the higher reason; dedup a row by `(reason, community, author)`; an item is read if any app holding it says so. Summed counts are an upper bound; an exact badge counts unread items in the merged list. Send the same `seenAt` to each app with `updateSeen`.
+- **No fallback:** an app answering `MethodNotImplemented` has no Umbrae notifications for the client. `tools.umbrae.private.listNotifications`, `getUnreadCount` and `updateSeen` were removed in 0.11.0.
 
 ## Blobs
 
@@ -157,7 +193,7 @@ A PDS supports spaces if an unauthenticated `com.atproto.space.getSpace` probe a
 
 ## Lexicon resolution
 
-A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release. Methods under their own NSID authorities resolve through their own records: `tools.umbrae.community.*` through `_lexicon.community.umbrae.tools`, `tools.umbrae.private.*` through `_lexicon.private.umbrae.tools`, `tools.umbrae.actor.*` through `_lexicon.actor.umbrae.tools`, `tools.umbrae.feed.*` through `_lexicon.feed.umbrae.tools`, and `tools.umbrae.space.*` through `_lexicon.space.umbrae.tools`. Whoever publishes checks that each resolves before tagging.
+A PDS resolves the space type's lexicon when a user grants `space:` scopes. The `tools.umbrae.*` lexicons are published as `com.atproto.lexicon.schema` records, with record key = NSID, on the account that `_lexicon.umbrae.tools` points to. They're republished with every release. Methods under their own NSID authorities resolve through their own records: `tools.umbrae.community.*` through `_lexicon.community.umbrae.tools`, `tools.umbrae.private.*` through `_lexicon.private.umbrae.tools`, `tools.umbrae.actor.*` through `_lexicon.actor.umbrae.tools`, `tools.umbrae.feed.*` through `_lexicon.feed.umbrae.tools`, `tools.umbrae.space.*` through `_lexicon.space.umbrae.tools`, and `tools.umbrae.notification.*` through `_lexicon.notification.umbrae.tools`. Whoever publishes checks that each resolves before tagging. The records of removed methods stay published, each saying it was removed and what replaces it, so an older client still resolves them.
 
 ## Lexicon parity
 

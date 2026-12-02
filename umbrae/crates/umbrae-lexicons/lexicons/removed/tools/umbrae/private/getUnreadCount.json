@@ -1,0 +1,31 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.private.getUnreadCount",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Removed in Umbrae 0.11.0: no app serves it. Use tools.umbrae.notification.getUnreadCount. This record stays published so older clients still resolve it. As it was: How many of the caller's notifications at this app are unread: those tools.umbrae.private.listNotifications would give, all reasons, with isRead false. An app that holds the caller's mute subscriptions may leave muted accounts out, as long as it does the same in listNotifications. Otherwise the count includes them, and a client that needs an exact badge counts unread items from listNotifications after its own filters. Served and authenticated as tools.umbrae.private.listNotifications.",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "count"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

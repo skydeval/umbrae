@@ -1,0 +1,36 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.notification.getUnreadCount",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "How many of the caller's notifications at this app are unread: those tools.umbrae.notification.listNotifications would give, all reasons, with isRead false. The app stops at 1000 unread items, and after examining its own bound of candidates (at least 1000, filtered ones included), so the answer never costs a scan without bound. When it stops before examining everything, lowerBound is true and the count is a lower bound: clients show it as N+. With no seenAt stored everything is unread, so a new client's first count is bounded too. Summed over apps it's an upper bound; a client that needs an exact badge counts unread items in its merged list after its own filters. Served and authenticated as tools.umbrae.notification.listNotifications.",
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "count"
+          ],
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000
+            },
+            "lowerBound": {
+              "type": "boolean",
+              "description": "The app stopped before examining every candidate, at 1000 unread items or at its own work bound: the count is a lower bound, shown as N+. Absent means false."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

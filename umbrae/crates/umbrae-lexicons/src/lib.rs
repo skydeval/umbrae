@@ -122,7 +122,6 @@ pub const COMMUNITY_REMOVE: &str = "tools.umbrae.community.remove";
 pub const COMMUNITY_CANCEL_INVITATION: &str = "tools.umbrae.community.cancelInvitation";
 pub const COMMUNITY_LIST_MINE: &str = "tools.umbrae.community.listMyCommunities";
 pub const COMMUNITY_REGISTER_SPACE: &str = "tools.umbrae.community.registerSpace";
-pub const COMMUNITY_REGISTER_PROFILE: &str = "tools.umbrae.community.registerProfile";
 /// Community reading methods, served by a community's managing app.
 pub const COMMUNITY_GET_TIMELINE: &str = "tools.umbrae.community.getTimeline";
 pub const COMMUNITY_GET_FEED_POSTS: &str = "tools.umbrae.community.getFeedPosts";
@@ -132,8 +131,31 @@ pub const COMMUNITY_LIST_RECORDS: &str = "tools.umbrae.community.listRecords";
 pub const COMMUNITY_GET_RECORDS: &str = "tools.umbrae.community.getRecords";
 pub const COMMUNITY_GET_BLOB: &str = "tools.umbrae.community.getBlob";
 /// The delegation handoff, served by any app that reads spaces on someone's
-/// behalf. It replaces `registerProfile` and `registerBlocks`.
+/// behalf.
 pub const SPACE_PUT_DELEGATIONS: &str = "tools.umbrae.space.putDelegations";
+/// Reading groups, followers, only-me and everyone spaces through an app
+/// serving them.
+pub const SPACE_DEFS: &str = "tools.umbrae.space.defs";
+pub const SPACE_GET_TIMELINE: &str = "tools.umbrae.space.getTimeline";
+pub const SPACE_GET_POST_THREAD: &str = "tools.umbrae.space.getPostThread";
+pub const SPACE_LIST_INTERACTIONS: &str = "tools.umbrae.space.listInteractions";
+pub const SPACE_LIST_RECORDS: &str = "tools.umbrae.space.listRecords";
+pub const SPACE_GET_RECORDS: &str = "tools.umbrae.space.getRecords";
+pub const SPACE_GET_BLOB: &str = "tools.umbrae.space.getBlob";
+pub const SPACE_LIST_SPACES: &str = "tools.umbrae.space.listSpaces";
+/// The space family's views' `$type`s, in `tools.umbrae.space.defs`.
+pub const SPACE_POST_VIEW: &str = "tools.umbrae.space.defs#postView";
+pub const SPACE_FEED_ITEM: &str = "tools.umbrae.space.defs#item";
+pub const SPACE_THREAD_NODE: &str = "tools.umbrae.space.defs#threadNode";
+pub const SPACE_VIEW: &str = "tools.umbrae.space.defs#spaceView";
+/// Who may reply, as rule kinds: on community and space post views.
+pub const REPLY_GATE: &str = "tools.umbrae.space.defs#replyGate";
+/// One notifications surface at every app, for everything it serves.
+pub const NOTIFICATION_LIST: &str = "tools.umbrae.notification.listNotifications";
+pub const NOTIFICATION_GET_UNREAD_COUNT: &str = "tools.umbrae.notification.getUnreadCount";
+pub const NOTIFICATION_UPDATE_SEEN: &str = "tools.umbrae.notification.updateSeen";
+/// The caller's new-post level, for an app that doesn't read its only-me.
+pub const NOTIFICATION_PUT_PREFERENCES: &str = "tools.umbrae.notification.putPreferences";
 /// The conventional id of an app's Umbrae service entry: an app new to
 /// Umbrae serves every `tools.umbrae.*` app method at `#umbrae_app`. A
 /// service ref names whatever id the app publishes, and clients use the ref
@@ -164,6 +186,8 @@ pub const BLOCKED_POST: &str = "tools.umbrae.community.defs#blockedPost";
 /// Reading a hidden profile through the viewer's serving app.
 pub const ACTOR_GET_PROFILE: &str = "tools.umbrae.actor.getProfile";
 pub const ACTOR_GET_PROFILE_BLOB: &str = "tools.umbrae.actor.getProfileBlob";
+/// Up to 25 hidden profiles at once, each as `getProfile` answers it.
+pub const ACTOR_GET_PROFILES: &str = "tools.umbrae.actor.getProfiles";
 /// The hidden blocks between the viewer and some accounts, either way, from
 /// the block spaces a serving app holds.
 pub const ACTOR_GET_RELATIONSHIPS: &str = "tools.umbrae.actor.getRelationships";
@@ -216,12 +240,13 @@ pub const PRIVATE_GET_BLOB: &str = "tools.umbrae.private.getBlob";
 pub const PRIVATE_GET_ADMITTING: &str = "tools.umbrae.private.getAdmitting";
 /// The caller's private Following timeline at one serving app.
 pub const PRIVATE_GET_TIMELINE: &str = "tools.umbrae.private.getTimeline";
-/// The caller's notifications from the private spaces one app serves.
-pub const PRIVATE_LIST_NOTIFICATIONS: &str = "tools.umbrae.private.listNotifications";
-/// How many of those are unread.
-pub const PRIVATE_GET_UNREAD_COUNT: &str = "tools.umbrae.private.getUnreadCount";
-/// Move the caller's `seenAt` forward at one app.
-pub const PRIVATE_UPDATE_SEEN: &str = "tools.umbrae.private.updateSeen";
+/// A thread around a post held in a private space: plain assembly, gates
+/// the client's.
+pub const PRIVATE_GET_POST_THREAD: &str = "tools.umbrae.private.getPostThread";
+/// The private thread's own views.
+pub const PRIVATE_THREAD_NODE: &str = "tools.umbrae.private.getPostThread#threadNode";
+pub const PRIVATE_THREAD_POST: &str = "tools.umbrae.private.getPostThread#threadPost";
+pub const PRIVATE_PUBLIC_POST: &str = "tools.umbrae.private.getPostThread#publicPost";
 /// The native move, served by a PDS for the authenticated account.
 pub const PRIVATE_MOVE: &str = "tools.umbrae.private.move";
 /// The rule types of `tools.umbrae.private.rules`.
@@ -257,8 +282,6 @@ pub const LIST_OPT_OUT: &str = "tools.umbrae.listOptOut";
 pub const FEED_GET_SKELETON: &str = "tools.umbrae.feed.getFeedSkeleton";
 /// The block space's key: the owner's hidden blocks, and nothing else.
 pub const BLOCKS_SKEY: &str = "blocks";
-/// Handing a community app the caller's block list.
-pub const COMMUNITY_REGISTER_BLOCKS: &str = "tools.umbrae.community.registerBlocks";
 /// The collections of a private space that a public alias may name: the
 /// native ones and the rules. The space type also lists
 /// [`PRIVATE_APPROVAL`] and [`SPACE_LABEL`].
@@ -398,14 +421,6 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/community/registerSpace.json"),
     ),
     (
-        COMMUNITY_REGISTER_PROFILE,
-        include_str!("../lexicons/tools/umbrae/community/registerProfile.json"),
-    ),
-    (
-        COMMUNITY_REGISTER_BLOCKS,
-        include_str!("../lexicons/tools/umbrae/community/registerBlocks.json"),
-    ),
-    (
         COMMUNITY_DEFS,
         include_str!("../lexicons/tools/umbrae/community/defs.json"),
     ),
@@ -442,8 +457,60 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/space/putDelegations.json"),
     ),
     (
+        SPACE_DEFS,
+        include_str!("../lexicons/tools/umbrae/space/defs.json"),
+    ),
+    (
+        SPACE_GET_TIMELINE,
+        include_str!("../lexicons/tools/umbrae/space/getTimeline.json"),
+    ),
+    (
+        SPACE_GET_POST_THREAD,
+        include_str!("../lexicons/tools/umbrae/space/getPostThread.json"),
+    ),
+    (
+        SPACE_LIST_INTERACTIONS,
+        include_str!("../lexicons/tools/umbrae/space/listInteractions.json"),
+    ),
+    (
+        SPACE_LIST_RECORDS,
+        include_str!("../lexicons/tools/umbrae/space/listRecords.json"),
+    ),
+    (
+        SPACE_GET_RECORDS,
+        include_str!("../lexicons/tools/umbrae/space/getRecords.json"),
+    ),
+    (
+        SPACE_GET_BLOB,
+        include_str!("../lexicons/tools/umbrae/space/getBlob.json"),
+    ),
+    (
+        SPACE_LIST_SPACES,
+        include_str!("../lexicons/tools/umbrae/space/listSpaces.json"),
+    ),
+    (
+        NOTIFICATION_LIST,
+        include_str!("../lexicons/tools/umbrae/notification/listNotifications.json"),
+    ),
+    (
+        NOTIFICATION_GET_UNREAD_COUNT,
+        include_str!("../lexicons/tools/umbrae/notification/getUnreadCount.json"),
+    ),
+    (
+        NOTIFICATION_UPDATE_SEEN,
+        include_str!("../lexicons/tools/umbrae/notification/updateSeen.json"),
+    ),
+    (
+        NOTIFICATION_PUT_PREFERENCES,
+        include_str!("../lexicons/tools/umbrae/notification/putPreferences.json"),
+    ),
+    (
         ACTOR_GET_PROFILE,
         include_str!("../lexicons/tools/umbrae/actor/getProfile.json"),
+    ),
+    (
+        ACTOR_GET_PROFILES,
+        include_str!("../lexicons/tools/umbrae/actor/getProfiles.json"),
     ),
     (
         ACTOR_GET_PROFILE_BLOB,
@@ -526,16 +593,8 @@ pub const LEXICONS: &[(&str, &str)] = &[
         include_str!("../lexicons/tools/umbrae/private/getTimeline.json"),
     ),
     (
-        PRIVATE_LIST_NOTIFICATIONS,
-        include_str!("../lexicons/tools/umbrae/private/listNotifications.json"),
-    ),
-    (
-        PRIVATE_GET_UNREAD_COUNT,
-        include_str!("../lexicons/tools/umbrae/private/getUnreadCount.json"),
-    ),
-    (
-        PRIVATE_UPDATE_SEEN,
-        include_str!("../lexicons/tools/umbrae/private/updateSeen.json"),
+        PRIVATE_GET_POST_THREAD,
+        include_str!("../lexicons/tools/umbrae/private/getPostThread.json"),
     ),
 ];
 
@@ -705,7 +764,6 @@ mod tests {
                 NOTIFICATION_PREFS
             ]
         );
-        assert!(get(COMMUNITY_REGISTER_BLOCKS).is_some());
         assert!(get(FEED_GET_SKELETON).is_some());
     }
 
@@ -920,7 +978,7 @@ mod tests {
         let doc = |nsid: &str| -> Value { serde_json::from_str(get(nsid).unwrap()).unwrap() };
         // listNotifications: limit 1 to 100, default 50, a cursor and
         // reasons; {notifications, cursor?, seenAt?}.
-        let ln = doc(PRIVATE_LIST_NOTIFICATIONS);
+        let ln = doc(NOTIFICATION_LIST);
         let main = &ln["defs"]["main"];
         assert_eq!(main["type"], "query");
         let params = &main["parameters"];
@@ -944,12 +1002,13 @@ mod tests {
         );
         assert_eq!(out["properties"]["cursor"]["type"], "string");
         assert_eq!(out["properties"]["seenAt"]["format"], "datetime");
-        // #notification: uri, cid and record are optional, since the follow
-        // reasons omit them.
+        // #notification: uri, cid and record are optional, since the row
+        // reasons omit them; author too, since invite and join-approved
+        // never name a moderator.
         let n = &ln["defs"]["notification"];
         assert_eq!(
             n["required"],
-            serde_json::json!(["author", "reason", "isRead", "indexedAt"])
+            serde_json::json!(["reason", "isRead", "indexedAt"])
         );
         let p = &n["properties"];
         for k in [
@@ -959,33 +1018,42 @@ mod tests {
             "reason",
             "reasonSubject",
             "record",
+            "community",
             "isRead",
             "indexedAt",
         ] {
             assert!(p[k].is_object(), "{k}");
         }
         assert_eq!(p["author"]["ref"], "#author");
+        assert_eq!(
+            p["community"]["ref"],
+            format!("{COMMUNITY_DEFS}#communityRef")
+        );
         assert_eq!(p["record"]["type"], "unknown");
         assert_eq!(p["isRead"]["type"], "boolean");
         assert_eq!(p["indexedAt"]["format"], "datetime");
         assert_eq!(
             p["reason"]["knownValues"],
             serde_json::json!([
-                "mention",
-                "reply",
-                "quote",
                 "like",
                 "repost",
+                "reply",
+                "quote",
+                "mention",
+                "subscribed-post",
                 "follow-request",
-                "follow-approved"
+                "follow-approved",
+                "join-request",
+                "invite",
+                "join-approved"
             ])
         );
         let author = &ln["defs"]["author"];
         assert_eq!(author["required"], serde_json::json!(["did"]));
         assert_eq!(author["properties"]["did"]["format"], "did");
 
-        // getUnreadCount: no params, {count}.
-        let uc = doc(PRIVATE_GET_UNREAD_COUNT);
+        // getUnreadCount: no params, {count}, capped at 1000.
+        let uc = doc(NOTIFICATION_GET_UNREAD_COUNT);
         let main = &uc["defs"]["main"];
         assert_eq!(main["type"], "query");
         assert!(main["parameters"].is_null());
@@ -993,13 +1061,12 @@ mod tests {
             main["output"]["schema"]["required"],
             serde_json::json!(["count"])
         );
-        assert_eq!(
-            main["output"]["schema"]["properties"]["count"]["type"],
-            "integer"
-        );
+        let count = &main["output"]["schema"]["properties"]["count"];
+        assert_eq!(count["type"], "integer");
+        assert_eq!(count["maximum"], 1000);
 
         // updateSeen: {seenAt: datetime} → {}.
-        let us = doc(PRIVATE_UPDATE_SEEN);
+        let us = doc(NOTIFICATION_UPDATE_SEEN);
         let main = &us["defs"]["main"];
         assert_eq!(main["type"], "procedure");
         let input = &main["input"]["schema"];
@@ -1007,6 +1074,65 @@ mod tests {
         assert_eq!(input["properties"]["seenAt"]["format"], "datetime");
         let out = &main["output"]["schema"];
         assert_eq!(out["properties"], serde_json::json!({}));
+
+        // putPreferences: {newPosts} → {callAgainBy}, with the record's
+        // known values.
+        let pp = doc(NOTIFICATION_PUT_PREFERENCES);
+        let main = &pp["defs"]["main"];
+        assert_eq!(main["type"], "procedure");
+        let input = &main["input"]["schema"];
+        assert_eq!(input["required"], serde_json::json!(["newPosts"]));
+        assert_eq!(
+            input["properties"]["newPosts"]["knownValues"],
+            serde_json::json!([NEW_POSTS_OFF, NEW_POSTS_GROUPS, NEW_POSTS_ALL])
+        );
+        let out = &main["output"]["schema"];
+        assert_eq!(out["required"], serde_json::json!(["callAgainBy"]));
+        assert_eq!(out["properties"]["callAgainBy"]["format"], "datetime");
+    }
+
+    /// The removed methods' documents, as published from `lexicons/removed/`.
+    const REMOVED: &[(&str, &str)] = &[
+        (
+            "tools.umbrae.community.registerProfile",
+            include_str!("../lexicons/removed/tools/umbrae/community/registerProfile.json"),
+        ),
+        (
+            "tools.umbrae.community.registerBlocks",
+            include_str!("../lexicons/removed/tools/umbrae/community/registerBlocks.json"),
+        ),
+        (
+            "tools.umbrae.private.listNotifications",
+            include_str!("../lexicons/removed/tools/umbrae/private/listNotifications.json"),
+        ),
+        (
+            "tools.umbrae.private.getUnreadCount",
+            include_str!("../lexicons/removed/tools/umbrae/private/getUnreadCount.json"),
+        ),
+        (
+            "tools.umbrae.private.updateSeen",
+            include_str!("../lexicons/removed/tools/umbrae/private/updateSeen.json"),
+        ),
+    ];
+
+    #[test]
+    fn removed_methods_are_tombstones_only() {
+        for (nsid, d) in REMOVED {
+            // Not in the build's set.
+            assert!(get(nsid).is_none(), "{nsid}");
+            // Still a well-formed document under its NSID, saying it's
+            // removed and naming what replaces it.
+            let v: Value = serde_json::from_str(d).unwrap();
+            assert_eq!(v["id"], *nsid);
+            let desc = v["defs"]["main"]["description"].as_str().unwrap();
+            assert!(desc.starts_with("Removed in Umbrae 0.11.0"), "{nsid}");
+            let replacement = if nsid.starts_with("tools.umbrae.community.") {
+                SPACE_PUT_DELEGATIONS
+            } else {
+                "tools.umbrae.notification."
+            };
+            assert!(desc.contains(replacement), "{nsid}");
+        }
     }
 
     fn doc(nsid: &str) -> Value {
@@ -1025,8 +1151,6 @@ mod tests {
         COMMUNITY_CANCEL_INVITATION,
         COMMUNITY_LIST_MINE,
         COMMUNITY_REGISTER_SPACE,
-        COMMUNITY_REGISTER_PROFILE,
-        COMMUNITY_REGISTER_BLOCKS,
         COMMUNITY_GET_TIMELINE,
         COMMUNITY_GET_FEED_POSTS,
         COMMUNITY_GET_POST_THREAD,
@@ -1035,7 +1159,19 @@ mod tests {
         COMMUNITY_GET_RECORDS,
         COMMUNITY_GET_BLOB,
         SPACE_PUT_DELEGATIONS,
+        SPACE_GET_TIMELINE,
+        SPACE_GET_POST_THREAD,
+        SPACE_LIST_INTERACTIONS,
+        SPACE_LIST_RECORDS,
+        SPACE_GET_RECORDS,
+        SPACE_GET_BLOB,
+        SPACE_LIST_SPACES,
+        NOTIFICATION_LIST,
+        NOTIFICATION_GET_UNREAD_COUNT,
+        NOTIFICATION_UPDATE_SEEN,
+        NOTIFICATION_PUT_PREFERENCES,
         ACTOR_GET_PROFILE,
+        ACTOR_GET_PROFILES,
         ACTOR_GET_PROFILE_BLOB,
         ACTOR_GET_RELATIONSHIPS,
         FEED_GET_SKELETON,
@@ -1052,9 +1188,7 @@ mod tests {
         PRIVATE_GET_BLOB,
         PRIVATE_GET_ADMITTING,
         PRIVATE_GET_TIMELINE,
-        PRIVATE_LIST_NOTIFICATIONS,
-        PRIVATE_GET_UNREAD_COUNT,
-        PRIVATE_UPDATE_SEEN,
+        PRIVATE_GET_POST_THREAD,
     ];
 
     #[test]
@@ -1114,6 +1248,22 @@ mod tests {
             COMMUNITY_GET_RECORDS,
             COMMUNITY_GET_BLOB,
             SPACE_PUT_DELEGATIONS,
+            SPACE_DEFS,
+            SPACE_GET_TIMELINE,
+            SPACE_GET_POST_THREAD,
+            SPACE_LIST_INTERACTIONS,
+            SPACE_LIST_RECORDS,
+            SPACE_GET_RECORDS,
+            SPACE_GET_BLOB,
+            SPACE_LIST_SPACES,
+            NOTIFICATION_LIST,
+            NOTIFICATION_GET_UNREAD_COUNT,
+            NOTIFICATION_UPDATE_SEEN,
+            NOTIFICATION_PUT_PREFERENCES,
+            ACTOR_GET_PROFILES,
+            PRIVATE_GET_POST_THREAD,
+            PRIVATE_GET_RECORDS,
+            PRIVATE_GET_TIMELINE,
         ] {
             let mut out = Vec::new();
             refs(&doc(nsid), &mut out);
@@ -1142,6 +1292,14 @@ mod tests {
             THREAD_NODE,
             RECORD_VIEW,
             NOT_FOUND_VIEW,
+            SPACE_POST_VIEW,
+            SPACE_FEED_ITEM,
+            SPACE_THREAD_NODE,
+            SPACE_VIEW,
+            REPLY_GATE,
+            PRIVATE_THREAD_NODE,
+            PRIVATE_THREAD_POST,
+            PRIVATE_PUBLIC_POST,
         ] {
             let (d, name) = ty.split_once('#').unwrap();
             assert!(doc(d)["defs"][name].is_object(), "{ty}");
@@ -1278,14 +1436,185 @@ mod tests {
             assert_eq!(DelegationStatus::parse(s.as_str()), Some(s));
         }
         assert_eq!(DelegationStatus::parse("OK"), None);
-        // The folded methods say they're deprecated, and name the handoff.
-        for nsid in [COMMUNITY_REGISTER_PROFILE, COMMUNITY_REGISTER_BLOCKS] {
-            let d = doc(nsid)["defs"]["main"]["description"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            assert!(d.starts_with("Deprecated"), "{nsid}");
+        // The profile and block space name the handoff, not the removed
+        // community methods.
+        for nsid in [PROFILE, SPACE_TYPE] {
+            let d = get(nsid).unwrap();
             assert!(d.contains(SPACE_PUT_DELEGATIONS), "{nsid}");
+            assert!(!d.contains("registerProfile"), "{nsid}");
+            assert!(!d.contains("registerBlocks"), "{nsid}");
         }
+    }
+
+    #[test]
+    fn space_reading_shapes() {
+        let params = |nsid: &str| doc(nsid)["defs"]["main"]["parameters"].clone();
+        let errors = |nsid: &str| -> Vec<String> {
+            doc(nsid)["defs"]["main"]["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        // Every list: limit 1 to 100, default 50, and a cursor in and out.
+        for nsid in [
+            SPACE_GET_TIMELINE,
+            SPACE_LIST_INTERACTIONS,
+            SPACE_LIST_RECORDS,
+            SPACE_LIST_SPACES,
+            NOTIFICATION_LIST,
+        ] {
+            let p = params(nsid);
+            let limit = &p["properties"]["limit"];
+            assert_eq!(
+                (&limit["minimum"], &limit["maximum"], &limit["default"]),
+                (&1.into(), &100.into(), &50.into()),
+                "{nsid}"
+            );
+            assert_eq!(p["properties"]["cursor"]["type"], "string", "{nsid}");
+            let out = &doc(nsid)["defs"]["main"]["output"]["schema"];
+            assert_eq!(out["properties"]["cursor"]["type"], "string", "{nsid}");
+        }
+        assert!(params(SPACE_GET_TIMELINE)["required"].is_null());
+        assert_eq!(
+            params(SPACE_LIST_RECORDS)["required"],
+            serde_json::json!(["space", "collection"])
+        );
+        assert_eq!(
+            params(SPACE_LIST_INTERACTIONS)["required"],
+            serde_json::json!(["subject"])
+        );
+        for nsid in [SPACE_GET_POST_THREAD, PRIVATE_GET_POST_THREAD] {
+            let t = params(nsid);
+            assert_eq!(t["required"], serde_json::json!(["uri"]), "{nsid}");
+            let (depth, height) = (&t["properties"]["depth"], &t["properties"]["parentHeight"]);
+            assert_eq!(
+                (&depth["minimum"], &depth["maximum"], &depth["default"]),
+                (&0.into(), &10.into(), &6.into())
+            );
+            assert_eq!(
+                (&height["minimum"], &height["maximum"], &height["default"]),
+                (&0.into(), &100.into(), &80.into())
+            );
+            assert_eq!(errors(nsid), ["RecordNotFound", NOT_ADMITTED], "{nsid}");
+        }
+        assert_eq!(
+            params(SPACE_GET_RECORDS)["properties"]["uris"]["maxLength"],
+            25
+        );
+        assert_eq!(
+            doc(SPACE_GET_RECORDS)["defs"]["main"]["output"]["schema"]["properties"]["records"]
+                ["items"]["refs"],
+            serde_json::json!([SPACE_POST_VIEW, RECORD_VIEW, NOT_FOUND_VIEW, BLOCKED_POST])
+        );
+        assert_eq!(
+            doc(SPACE_GET_BLOB)["defs"]["main"]["output"]["encoding"],
+            "*/*"
+        );
+        for nsid in [SPACE_GET_TIMELINE, SPACE_LIST_RECORDS] {
+            assert_eq!(errors(nsid), ["SpaceNotFound", NOT_ADMITTED], "{nsid}");
+        }
+        assert_eq!(errors(SPACE_GET_BLOB), ["BlobNotFound", NOT_ADMITTED]);
+
+        // The views: AA's community shapes with space in place of community,
+        // and no feeds.
+        let defs = doc(SPACE_DEFS);
+        let d = &defs["defs"];
+        assert_eq!(
+            d["postView"]["required"],
+            serde_json::json!([
+                "record",
+                "sortAt",
+                "space",
+                "replyCount",
+                "likeCount",
+                "repostCount",
+                "quoteCount"
+            ])
+        );
+        let pv = &d["postView"]["properties"];
+        assert!(pv["community"].is_null());
+        assert!(pv["feeds"].is_null());
+        assert_eq!(pv["reply"]["ref"], REPLY_CONTEXT);
+        assert_eq!(
+            pv["quote"]["refs"],
+            serde_json::json!([EMBEDDED_POST, UNAVAILABLE_POST, BLOCKED_POST, DETACHED_POST])
+        );
+        assert_eq!(pv["replyGate"]["ref"], "#replyGate");
+        assert_eq!(
+            d["threadNode"]["properties"]["post"]["refs"],
+            serde_json::json!(["#postView", UNAVAILABLE_POST, BLOCKED_POST])
+        );
+        assert_eq!(d["item"]["properties"]["reason"]["ref"], REASON_REPOST);
+        // A space view carries no member list.
+        let sv = &d["spaceView"];
+        assert_eq!(
+            sv["required"],
+            serde_json::json!(["space", "kind", "authority", "viewer"])
+        );
+        assert_eq!(
+            sv["properties"]["kind"]["knownValues"],
+            serde_json::json!(["group", "followers", "onlyMe", "everyone"])
+        );
+        assert!(sv["properties"]["members"].is_null());
+        // replyGate: kinds only, never a list or the gate's URI.
+        let (doc_id, name) = REPLY_GATE.split_once('#').unwrap();
+        assert_eq!(doc_id, SPACE_DEFS);
+        let rg = &d[name];
+        assert_eq!(rg["required"], serde_json::json!(["allow"]));
+        assert_eq!(
+            rg["properties"]["allow"]["items"]["knownValues"],
+            serde_json::json!(["mention", "following", "follower", "list"])
+        );
+        assert_eq!(rg["properties"].as_object().unwrap().len(), 1);
+        // Community post views carry it too.
+        assert_eq!(
+            doc(COMMUNITY_DEFS)["defs"]["postView"]["properties"]["replyGate"]["ref"],
+            REPLY_GATE
+        );
+    }
+
+    #[test]
+    fn private_thread_and_batch_profile_shapes() {
+        let t = doc(PRIVATE_GET_POST_THREAD);
+        let d = &t["defs"];
+        assert_eq!(
+            d["threadNode"]["properties"]["post"]["refs"],
+            serde_json::json!(["#threadPost", UNAVAILABLE_POST, BLOCKED_POST, "#publicPost"])
+        );
+        assert_eq!(
+            d["threadPost"]["required"],
+            serde_json::json!(["record", "sortAt"])
+        );
+        assert_eq!(d["threadPost"]["properties"]["record"]["ref"], RECORD_VIEW);
+        assert_eq!(d["publicPost"]["required"], serde_json::json!(["uri"]));
+        assert_eq!(d["publicPost"]["properties"]["uri"]["format"], "at-uri");
+        // No reply gate on the private surface: gates are the client's.
+        assert!(!get(PRIVATE_GET_POST_THREAD).unwrap().contains(REPLY_GATE));
+
+        let p = doc(ACTOR_GET_PROFILES);
+        let main = &p["defs"]["main"];
+        assert_eq!(main["type"], "query");
+        let actors = &main["parameters"]["properties"]["actors"];
+        assert_eq!(
+            (&actors["minLength"], &actors["maxLength"]),
+            (&1.into(), &25.into())
+        );
+        assert_eq!(actors["items"]["format"], "did");
+        assert_eq!(
+            main["output"]["schema"]["properties"]["profiles"]["items"]["refs"],
+            serde_json::json!(["#profileView", "#notFound"])
+        );
+        // The view is getProfile's output exactly.
+        let single = doc(ACTOR_GET_PROFILE)["defs"]["main"]["output"]["schema"].clone();
+        let view = &p["defs"]["profileView"];
+        assert_eq!(view["required"], single["required"]);
+        let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+        assert_eq!(keys(&view["properties"]), keys(&single["properties"]));
+        assert_eq!(
+            p["defs"]["notFound"]["required"],
+            serde_json::json!(["did"])
+        );
     }
 }

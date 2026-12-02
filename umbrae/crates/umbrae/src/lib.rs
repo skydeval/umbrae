@@ -21,11 +21,15 @@
 //! - [`private`]: private accounts: who passes the owner's rules, which
 //!   interactions count, and what stays inside when going public.
 //! - [`notify`]: new-post notifications: the owner's choice in
-//!   `tools.umbrae.notificationPrefs`, its history, and which posts it lets
-//!   through.
+//!   `tools.umbrae.notificationPrefs`, its history, the levels a client sends
+//!   with `putPreferences`, and which posts it lets through.
+//! - [`notification`]: `tools.umbrae.notification.*` for community and
+//!   Umbrae spaces: who a record notifies, and the live check.
 //! - [`app`]: the rules every app method follows (admission, not found,
-//!   paging with sealed cursors, ordering), and community reading: served
-//!   values with unfollowable references removed, and derived roots.
+//!   paging with sealed cursors, ordering), community and space reading:
+//!   which spaces an app serves to whom, served values with unfollowable
+//!   references removed (the private surface included), derived roots, who
+//!   may reply, and the bounded unread count.
 //! - [`handoff`]: `tools.umbrae.space.putDelegations`, the delegation
 //!   handoff: which spaces an app takes from whom, withdraws, and `wanted`.
 //!
@@ -38,6 +42,7 @@ pub mod community;
 pub mod handoff;
 pub mod labeler;
 pub mod list;
+pub mod notification;
 pub mod notify;
 pub mod placement;
 pub mod private;

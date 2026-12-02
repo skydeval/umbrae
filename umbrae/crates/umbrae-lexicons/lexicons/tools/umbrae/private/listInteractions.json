@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Replies, likes, reposts and quotes of one of a private account's records, for a viewer who passes its rules: those inside its private space, by actors who still pass the rules, and public ones. Nothing for anyone else. Replies and quotes whose author blocks, or is blocked by, the viewer come back in blocked, where that block is the only thing hiding them, as tools.umbrae.private.getRecords decides; likes and reposts by such authors are left out. Served and authenticated as tools.umbrae.private.getRecords.",
+      "description": "Replies, likes, reposts and quotes of one of a private account's records, for a viewer who passes its rules: those inside its private space, by actors who still pass the rules, and public ones. Nothing for anyone else. Replies and quotes whose author blocks, or is blocked by, the viewer come back in blocked, where that block is the only thing hiding them, as tools.umbrae.private.getRecords decides; likes and reposts by such authors are left out. Values have the references the viewer can't follow removed, as tools.umbrae.private.getRecords#record says; a record whose required reference goes is left out. Gates are the client's. Served and authenticated as tools.umbrae.private.getRecords.",
       "parameters": {
         "type": "params",
         "required": [

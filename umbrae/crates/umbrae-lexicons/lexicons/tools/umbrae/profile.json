@@ -204,7 +204,7 @@
       "required": [
         "community"
       ],
-      "description": "Members of a community, readers and writers, while the owner is still a member. Served only by the community's own app, which the owner hands the profile with tools.umbrae.community.registerProfile. That app reads the whole record, this list included.",
+      "description": "Members of a community, readers and writers, while the owner is still a member. Served only by the community's own app, which the owner hands the profile with tools.umbrae.space.putDelegations. That app reads the whole record, this list included.",
       "properties": {
         "community": {
           "type": "ref",

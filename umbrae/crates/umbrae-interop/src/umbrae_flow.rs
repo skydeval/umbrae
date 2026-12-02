@@ -2507,3 +2507,203 @@ pub(crate) fn packs(
     );
     Ok(())
 }
+
+/// A group served through an app (`tools.umbrae.space.*`), and the 0.11.0
+/// ban on hidden replies to public posts, against the PDS.
+///
+/// Alice hands the stand-in app her group; Bob, a member who never
+/// delegated, is served from that copy, Carol isn't. Bob writes, straight
+/// to the PDS, a hidden reply to Carol's public post and a hidden quote of
+/// it: the PDS accepts both (it doesn't run Umbrae validation), and the app
+/// drops the reply at sync while it serves the quote. Carol, not a member,
+/// isn't notified of the quote, nor of Alice's mention, until she's added;
+/// Bob, once removed, loses the copy and his mention.
+pub(crate) fn served_groups(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+    alice: &Account,
+    bob: &Account,
+    carol: &Account,
+) -> Result<(), String> {
+    use umbrae::app::{is_fresh, serves_space};
+    use umbrae::notification::{record_notification_shown, space_notify_targets};
+    use umbrae::private::NotifyReason;
+    use umbrae_core::tokens::{self, TokenKind};
+
+    let space = group_space(&alice.did, "3mbbbbbbbbd22").map_err(|e| e.to_string())?;
+    create_space(
+        pds,
+        alice,
+        &space,
+        group_policy_json(),
+        "createSpace served group",
+    )?;
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": space.to_string(), "members": [{ "did": bob.did, "read": true, "write": true }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers served group")?;
+    let public = format!("at://{}/app.bsky.feed.post/3mbaaaaaaabz2", carol.did);
+    let public_ref =
+        json!({ "uri": public, "cid": Cid::for_drisl(b"carol's public post").to_string() });
+    let mention = |did: &str| {
+        json!({ "index": { "byteStart": 0, "byteEnd": 2 },
+            "features": [{ "$type": "app.bsky.richtext.facet#mention", "did": did }] })
+    };
+    space_put(
+        pds,
+        alice,
+        &space,
+        POST,
+        "3mbaaaaaaabz3",
+        &json!({ "$type": POST, "text": "hi all", "createdAt": CREATED,
+            "facets": [mention(&bob.did), mention(&carol.did)] }),
+    )?;
+    let reply = pds.post(
+        "com.atproto.space.putRecord",
+        &json!({ "space": space.to_string(), "repo": bob.did, "collection": POST, "rkey": "3mbaaaaaaabz4",
+            "record": { "$type": POST, "text": "replying to Carol", "createdAt": CREATED,
+                "reply": { "root": public_ref, "parent": public_ref } } }),
+        &bob.auth(),
+    )?;
+    space_put(
+        pds,
+        bob,
+        &space,
+        POST,
+        "3mbaaaaaaabz5",
+        &json!({ "$type": POST, "text": "quoting Carol", "createdAt": CREATED,
+            "embed": { "$type": "app.bsky.embed.record", "record": public_ref } }),
+    )?;
+    let at = |who: &Account, rkey: &str| {
+        space
+            .record(&who.did, POST, rkey)
+            .map_err(|e| e.to_string())
+    };
+    let (post_uri, reply_uri, quote_uri) = (
+        at(alice, "3mbaaaaaaabz3")?,
+        at(bob, "3mbaaaaaaabz4")?,
+        at(bob, "3mbaaaaaaabz5")?,
+    );
+
+    // The app syncs on Alice's delegation (her handoff).
+    let s = sync(pds, dir, &space, alice, None)?;
+    let state = state_of(&space, &s);
+    let records = umbrae_records(&space, &s);
+    let verdict = |u: &SpaceRecordUri| records.iter().find(|(x, _)| x == u).map(|(_, v)| v.clone());
+    let exp = tokens::parse(TokenKind::Credential, &s.credential)
+        .map(|p| p.claims.exp)
+        .unwrap_or(0);
+    let now = crate::now();
+    let fresh = is_fresh(Some(exp), true, now);
+    let ctx = Ctx(BTreeSet::new());
+    let served = |who: &Account, st: &SpaceState, fresh: bool| {
+        serves_space(&who.did, st, fresh, false, &ctx)
+    };
+    report.check(
+        "space reading: an app holding Alice's group by her handoff serves it to Bob, a member who never delegated, and to Alice; Carol gets nothing; once the credential lapses, nobody is served",
+        if fresh
+            && served(alice, &state, fresh)
+            && served(bob, &state, fresh)
+            && !served(carol, &state, fresh)
+            && !is_fresh(Some(exp), true, exp + 1)
+            && !served(alice, &state, is_fresh(Some(exp), true, exp + 1))
+        {
+            Ok(format!("credential good for {} s", exp - now))
+        } else {
+            Err(format!("fresh {fresh}; exp {exp}; now {now}"))
+        },
+    );
+
+    let reply_dropped =
+        matches!(&verdict(&reply_uri), Some(Err(e)) if e.contains("can't reply to a public one"));
+    let quote_ok =
+        matches!(&verdict(&quote_uri), Some(Ok(Some(Record::Post(p)))) if p.quote.is_some());
+    let value_of = |u: &SpaceRecordUri| {
+        s.repos
+            .get(u.author())
+            .and_then(|rs| {
+                rs.iter()
+                    .find(|r| r.collection == u.collection() && r.rkey == u.rkey())
+            })
+            .map(|r| r.value.clone())
+    };
+    let reply_targets = value_of(&reply_uri)
+        .map(|v| space_notify_targets(&reply_uri, &v, None))
+        .unwrap_or_default();
+    let quote_targets = value_of(&quote_uri)
+        .map(|v| space_notify_targets(&quote_uri, &v, None))
+        .unwrap_or_default();
+    let quote_to_carol = quote_targets
+        .iter()
+        .any(|t| t.recipient == carol.did && t.reason == NotifyReason::Quote);
+    report.check(
+        "the ban: Bob's hidden reply to Carol's public post, written straight to the PDS, is accepted there and dropped at the app's sync, notifying nobody; its twin, a hidden quote of the same post, validates and targets Carol",
+        if reply.status == 200 && reply_dropped && reply_targets.is_empty() && quote_ok && quote_to_carol {
+            Ok("reply dropped; quote served".into())
+        } else {
+            Err(format!(
+                "write HTTP {}; reply {:?}; quote {:?}; targets {reply_targets:?} / {quote_targets:?}",
+                reply.status,
+                verdict(&reply_uri),
+                verdict(&quote_uri)
+            ))
+        },
+    );
+
+    // Carol isn't a member: neither the quote nor Alice's mention reaches
+    // her. Bob gets the mention. Then Carol is added, and both reach her.
+    let shown = |who: &Account, u: &SpaceRecordUri, st: &SpaceState| {
+        record_notification_shown(&who.did, u, st, &ctx, true)
+    };
+    let before = (
+        shown(carol, &quote_uri, &state),
+        shown(carol, &post_uri, &state),
+        shown(bob, &post_uri, &state),
+    );
+    pds.post(
+        "com.atproto.memberspace.putMembers",
+        &json!({ "space": space.to_string(), "members": [
+            { "did": bob.did, "read": true, "write": true },
+            { "did": carol.did, "read": true, "write": false }] }),
+        &alice.auth(),
+    )?
+    .ok("putMembers carol")?;
+    let with_carol = state_of(&space, &sync(pds, dir, &space, alice, None)?);
+    let after = (
+        shown(carol, &quote_uri, &with_carol),
+        shown(carol, &post_uri, &with_carol),
+    );
+    report.check(
+        "notifications in a group: a hidden quote of Carol's public post, and a mention of her, reach her only once she's a member; Bob, a member, gets his mention",
+        match (before, after) {
+            ((false, false, true), (true, true)) => Ok("nothing, then both".into()),
+            other => Err(format!("{other:?}")),
+        },
+    );
+
+    // Bob is removed: at the next sync the app serves him nothing, and his
+    // mention is gone.
+    pds.post(
+        "com.atproto.memberspace.removeMembers",
+        &json!({ "space": space.to_string(), "dids": [bob.did] }),
+        &alice.auth(),
+    )?
+    .ok("removeMembers served group")?;
+    let s2 = sync(pds, dir, &space, alice, None)?;
+    let without_bob = state_of(&space, &s2);
+    report.check(
+        "space reading: after Bob's removal and the next sync, the app serves him nothing (SpaceNotFound) and his mention no longer shows; Carol, still a member, is served",
+        if !served(bob, &without_bob, true)
+            && !shown(bob, &post_uri, &without_bob)
+            && served(carol, &without_bob, true)
+        {
+            Ok("unserved".into())
+        } else {
+            Err("still served".into())
+        },
+    );
+    Ok(())
+}

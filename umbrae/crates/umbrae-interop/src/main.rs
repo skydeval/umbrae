@@ -903,6 +903,7 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     umbrae_flow::lists(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::followers(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::profile(pds, dir, report, &alice, &bob, &carol)?;
+    umbrae_flow::served_groups(pds, dir, report, &alice, &bob, &carol)?;
     umbrae_flow::list_pictures(pds, dir, report)?;
     labeler_flow::run(pds, dir, report, &carol)?;
     sync_flow::run(pds, dir, report, &alice, &bob)?;

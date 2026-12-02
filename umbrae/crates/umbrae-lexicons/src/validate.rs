@@ -3,8 +3,8 @@
 //! On top of each lexicon's constraints, these rules keep hidden data
 //! inside its space:
 //! - a hidden reply parent or root must be in the reply's own space;
-//! - a public parent needs a public root (a public post can't reply to a
-//!   hidden one);
+//! - a reply's parent and root are hidden, in its own space: a hidden post
+//!   never replies to a public one (quote it instead);
 //! - a like's or repost's subject is a hidden post in its own space; its
 //!   `via`, if any, is a public record or a hidden repost in its own space;
 //! - a record embed (a quote) names a public record or a hidden post in
@@ -407,16 +407,15 @@ fn post(m: &Map, space: &SpaceRef) -> Result<Post, Invalid> {
             let root = strong_ref(r.get("root"))?;
             let parent = strong_ref(r.get("parent"))?;
             for t in [&root.target, &parent.target] {
-                if let Target::Hidden(u) = t {
-                    if !in_reach(space, u.space()) {
+                match t {
+                    Target::Hidden(u) if !in_reach(space, u.space()) => {
                         return Err(Invalid("a hidden reply target must be in the same space"));
                     }
+                    Target::Hidden(_) => {}
+                    Target::Public(_) => {
+                        return Err(Invalid("a hidden post can't reply to a public one"));
+                    }
                 }
-            }
-            if matches!(parent.target, Target::Public(_))
-                && matches!(root.target, Target::Hidden(_))
-            {
-                return Err(Invalid("a public parent can't have a hidden root"));
             }
             Some(Reply { root, parent })
         }
@@ -1098,16 +1097,21 @@ mod tests {
             )])
         };
         assert!(check(POST, BOB, RKEY, &reply(&here, &here)).is_ok());
-        // A hidden reply to a public post, and a hidden reply under it.
-        assert!(check(POST, BOB, RKEY, &reply(public, public)).is_ok());
-        assert!(check(POST, BOB, RKEY, &reply(public, &here)).is_ok());
+        assert_eq!(
+            check(POST, BOB, RKEY, &reply(public, public)),
+            Err(Invalid("a hidden post can't reply to a public one"))
+        );
+        assert_eq!(
+            check(POST, BOB, RKEY, &reply(public, &here)),
+            Err(Invalid("a hidden post can't reply to a public one"))
+        );
         assert_eq!(
             check(POST, BOB, RKEY, &reply(&there, &there)),
             Err(Invalid("a hidden reply target must be in the same space"))
         );
         assert_eq!(
             check(POST, BOB, RKEY, &reply(&here, public)),
-            Err(Invalid("a public parent can't have a hidden root"))
+            Err(Invalid("a hidden post can't reply to a public one"))
         );
         assert!(check(POST, BOB, RKEY, &reply("at://not a uri", &here)).is_err());
         // The old at:// form of a hidden ref is refused, never read as public.
@@ -1117,6 +1121,49 @@ mod tests {
             check(POST, BOB, RKEY, &reply(&old, &old)),
             Err(Invalid("malformed space record URI"))
         );
+    }
+
+    #[test]
+    fn no_hidden_reply_under_a_public_post_in_any_space() {
+        // In a group, followers, only-me, everyone and community space, a
+        // reply naming a public parent, root or both is refused; a hidden
+        // quote of the same public post, and a reply within the space, stay.
+        let art = crate::community_skey(
+            &crate::CommunityRef::new("did:web:app.example#umbrae_app", "art").unwrap(),
+        );
+        let public = "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa5";
+        for skey in [SKEY, FOLLOWERS_SKEY, SELF_RKEY, EVERYONE_SKEY, art.as_str()] {
+            let sp = space(skey);
+            // Only-me holds only its owner's own posts in practice; Alice
+            // writes in all of them.
+            let at = sp.record(ALICE, POST, RKEY).unwrap();
+            let here = sp.record(ALICE, POST, "3mbaaaaaaaaa3").unwrap().to_string();
+            let reply = |root: &str, parent: &str| {
+                post_with(&[(
+                    "reply",
+                    Value::Map(map(&[("root", sref(root)), ("parent", sref(parent))])),
+                )])
+            };
+            for (root, parent) in [(public, public), (public, &*here), (&*here, public)] {
+                assert_eq!(
+                    validate_record(&at, &reply(root, parent)),
+                    Err(Invalid("a hidden post can't reply to a public one")),
+                    "{skey}"
+                );
+            }
+            assert!(validate_record(&at, &reply(&here, &here)).is_ok(), "{skey}");
+            let quote = post_with(&[(
+                "embed",
+                Value::Map(map(&[
+                    ("$type", t("app.bsky.embed.record")),
+                    ("record", sref(public)),
+                ])),
+            )]);
+            assert!(
+                matches!(validate_record(&at, &quote), Ok(Some(Record::Post(p))) if p.quote.is_some()),
+                "{skey}"
+            );
+        }
     }
 
     #[test]

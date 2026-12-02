@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "procedure",
-      "description": "Set the caller's seenAt at this app, to the millisecond. It only moves forward: an earlier value leaves it as it is. A value later than the app's clock is taken as now. A client sends the same seenAt to every app it polls and to app.bsky.notification.updateSeen. Served and authenticated as tools.umbrae.private.listNotifications (lxm this method).",
+      "description": "Removed in Umbrae 0.11.0: no app serves it. Use tools.umbrae.notification.updateSeen. This record stays published so older clients still resolve it. As it was: Set the caller's seenAt at this app, to the millisecond. It only moves forward: an earlier value leaves it as it is. A value later than the app's clock is taken as now. A client sends the same seenAt to every app it polls and to app.bsky.notification.updateSeen. Served and authenticated as tools.umbrae.private.listNotifications (lxm this method).",
       "input": {
         "encoding": "application/json",
         "schema": {

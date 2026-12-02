@@ -1,0 +1,91 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.actor.getProfiles",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Hidden profiles of up to 25 accounts at once, each answered exactly as tools.umbrae.actor.getProfile answers it: audiences only for the owner, pinnedPost only if the viewer may see it, and the status only where the profile shows. One item per actor asked, in order; a repeated actor is answered again. notFound stands exactly where getProfile answers ProfileNotFound: no profile, not one the viewer may see, not one this app holds, and a block either way. So the batch reveals nothing a series of getProfile calls doesn't. A client tells a block from tools.umbrae.actor.getRelationships, and shows it to the two parties only. Served and authenticated as tools.umbrae.actor.getProfile, wherever that is served.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actors"
+        ],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "minLength": 1,
+            "maxLength": 25,
+            "items": {
+              "type": "string",
+              "format": "did"
+            },
+            "description": "The profiles' owners. A value that isn't a DID makes the whole call InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "profiles"
+          ],
+          "properties": {
+            "profiles": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "refs": [
+                  "#profileView",
+                  "#notFound"
+                ]
+              },
+              "description": "One per actor asked for, in order."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    },
+    "profileView": {
+      "type": "object",
+      "description": "Exactly tools.umbrae.actor.getProfile's output.",
+      "required": [
+        "did",
+        "profile"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        },
+        "profile": {
+          "type": "unknown",
+          "description": "The tools.umbrae.profile record value, with its blob refs, without audiences (unless the viewer is the owner). Fetch its blobs with tools.umbrae.actor.getProfileBlob."
+        },
+        "status": {
+          "type": "unknown",
+          "description": "The owner's hidden status, by getProfile's rules."
+        }
+      }
+    },
+    "notFound": {
+      "type": "object",
+      "description": "No profile the viewer may see here: the same for every reason, a block either way included.",
+      "required": [
+        "did"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        }
+      }
+    }
+  }
+}

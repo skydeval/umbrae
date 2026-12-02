@@ -54,8 +54,9 @@
 //! sort by [`sort_at`], the earlier of `createdAt` and the app's first
 //! sighting, then by URI, newest first.
 //!
-//! `listNotifications` tells an account of the posts, likes and reposts in
-//! the private spaces an app serves that act on its records or mention it
+//! `tools.umbrae.notification.listNotifications` tells an account of the
+//! posts, likes and reposts in the private spaces an app serves that act on
+//! its records or mention it
 //! ([`notify_targets`]), each only while [`private_read`] would show the
 //! record to it ([`notification_shown`]), so a mention notifies only
 //! accounts the space's owner admits. Follow requests go to the owner
@@ -76,8 +77,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use umbrae_core::drisl::Value;
 use umbrae_core::uri::{contains_space_uri, is_valid_did, SpaceRecordUri, SpaceRef};
 use umbrae_lexicons::{
-    validate_private_record, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_LIST, BSKY_POST,
-    PRIVATE_APPROVAL, PRIVATE_COLLECTIONS, PRIVATE_RULES, PRIVATE_SPACE_TYPE, SELF_RKEY,
+    validate_private_record, PrivatePost, PrivateRecord, PublicUri, Rule, Rules, Target, BSKY_LIST,
+    BSKY_POST, PRIVATE_APPROVAL, PRIVATE_COLLECTIONS, PRIVATE_RULES, PRIVATE_SPACE_TYPE, SELF_RKEY,
 };
 
 type Map = BTreeMap<String, Value>;
@@ -223,7 +224,8 @@ pub fn datetime_ms(ms: i64) -> String {
 /// A mention in a post's rich text.
 const MENTION_FEATURE: &str = "app.bsky.richtext.facet#mention";
 
-/// Why `listNotifications` notifies an account: its `reason`.
+/// Why `tools.umbrae.notification.listNotifications` notifies an account:
+/// its `reason`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum NotifyReason {
@@ -237,6 +239,17 @@ pub enum NotifyReason {
     /// To the follower, once its request was approved; the author is the
     /// owner.
     FollowApproved,
+    /// A top-level post by someone else in a space the recipient's
+    /// new-post level covers ([`crate::notify::new_post_shown`]).
+    SubscribedPost,
+    /// To each current moderator of a community, for a pending request; the
+    /// author is the requester.
+    JoinRequest,
+    /// To the invited account, for a pending invitation; no author.
+    Invite,
+    /// To the account whose request the app accepted, while it's still a
+    /// member; no author.
+    JoinApproved,
 }
 
 impl NotifyReason {
@@ -250,6 +263,23 @@ impl NotifyReason {
             NotifyReason::Repost => "repost",
             NotifyReason::FollowRequest => "follow-request",
             NotifyReason::FollowApproved => "follow-approved",
+            NotifyReason::SubscribedPost => "subscribed-post",
+            NotifyReason::JoinRequest => "join-request",
+            NotifyReason::Invite => "invite",
+            NotifyReason::JoinApproved => "join-approved",
+        }
+    }
+
+    /// Where one record notifies one recipient for several reasons, the one
+    /// shown: `reply` over `quote` over `mention` over `subscribed-post`.
+    /// Higher wins; the other reasons never compete for one record.
+    pub fn precedence(self) -> u8 {
+        match self {
+            NotifyReason::Reply => 4,
+            NotifyReason::Quote => 3,
+            NotifyReason::Mention => 2,
+            NotifyReason::SubscribedPost => 1,
+            _ => 0,
         }
     }
 }
@@ -413,6 +443,25 @@ pub fn current_subject(
     }
 }
 
+/// Whether the held post `post` is a direct reply of `node` in private space
+/// `space`, for `tools.umbrae.private.getPostThread`'s replies: its stored
+/// `reply.parent`, mapped by [`current_subject`], is `node` mapped the same
+/// way. `node` may be a held post, in either form, or a public record: a
+/// public reply the owner answered holds the owner's answers as its own
+/// replies.
+pub fn is_reply_to(
+    space: &SpaceRef,
+    node: &Target,
+    post: &PrivatePost,
+    is_held: impl Fn(&SpaceRecordUri) -> bool,
+) -> bool {
+    let Some(r) = &post.reply else {
+        return false;
+    };
+    let parent = current_subject(space, &r.parent.target, &is_held);
+    parent.is_some() && parent == current_subject(space, node, &is_held)
+}
+
 /// Whether a record-based notification of `uri` shows to `recipient` now:
 /// it isn't the author's own, the author is active (the owner included),
 /// and [`private_read`] shows the record to the recipient under its
@@ -511,7 +560,8 @@ pub fn interaction_counts(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PrivateRead {
-    /// The record, raw.
+    /// The record, its value served with the references the viewer can't
+    /// follow removed ([`crate::app::redact_private_value`]).
     Shown,
     /// `tools.umbrae.community.defs#blockedPost`: a block between the
     /// viewer and the record's author, either way, public or hidden, is the
@@ -1637,6 +1687,43 @@ mod tests {
                 (n.recipient, n.reason.as_str(), s)
             })
             .collect()
+    }
+
+    #[test]
+    fn the_owners_answer_to_a_public_reply_sits_under_it() {
+        // Alice is private. Carol replies publicly to Alice's post O, by its
+        // alias; Alice answers Carol in her private space. In O's thread,
+        // Carol's public reply is a node under O, and Alice's answer is under
+        // Carol's reply, not under O.
+        let space = private_space(ALICE).unwrap();
+        let o = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa21").unwrap();
+        let o_alias = format!("at://{ALICE}/{BSKY_POST}/3mbpaaaaaaa21");
+        let carols = format!("at://{CAROL}/{BSKY_POST}/3mbpaaaaaaa2c");
+        let held = |u: &SpaceRecordUri| *u == o;
+        let answer_uri = space.record(ALICE, BSKY_POST, "3mbpaaaaaaa2d").unwrap();
+        let answer = match validate_private_record(&answer_uri, &reply_to(&carols, &o.to_string()))
+        {
+            Ok(Some(PrivateRecord::Post(p))) => p,
+            other => panic!("{other:?}"),
+        };
+        let public = Target::parse(&carols).unwrap();
+        let o_node = Target::Hidden(o.clone());
+        assert!(is_reply_to(&space, &public, &answer, held));
+        assert!(!is_reply_to(&space, &o_node, &answer, held));
+        // Bob's reply to O by its alias is under O, in either form.
+        let bobs_uri = space.record(BOB, BSKY_POST, "3mbpaaaaaaa2e").unwrap();
+        let bobs = match validate_private_record(&bobs_uri, &reply_to(&o_alias, &o_alias)) {
+            Ok(Some(PrivateRecord::Post(p))) => p,
+            other => panic!("{other:?}"),
+        };
+        assert!(is_reply_to(&space, &o_node, &bobs, held));
+        assert!(is_reply_to(
+            &space,
+            &Target::parse(&o_alias).unwrap(),
+            &bobs,
+            held
+        ));
+        assert!(!is_reply_to(&space, &public, &bobs, held));
     }
 
     #[test]

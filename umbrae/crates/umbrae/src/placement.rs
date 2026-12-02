@@ -2,8 +2,9 @@
 //!
 //! - A reply to a hidden post goes into that post's space, in the replier's
 //!   own repo there, so its audience is exactly the parent's.
-//! - A hidden reply to a public post goes into whichever space the author
-//!   picks, like a new post.
+//! - A reply to a public post goes into no Umbrae space: validation refuses
+//!   it there. A client offers to quote the post into the space instead; a
+//!   private account's own reply goes into its private space.
 //! - A like or a repost goes into its subject's space.
 //! - A quote of a hidden post goes into that post's space; a quote of a
 //!   public record goes wherever the author picks. A quote that is also a
@@ -37,8 +38,10 @@ fn acting_space(actor: &str, subject: &SpaceRef) -> Result<SpaceRef, UriError> {
     }
 }
 
-/// The space `actor`'s reply must go into, or `None` when the parent is
-/// public and the author chooses.
+/// The space `actor`'s reply must go into. `None` (a public parent) means
+/// no Umbrae space takes the reply: a client refuses it outside a private
+/// account, where `private_actor_space` places it, and offers a quote
+/// instead.
 pub fn reply_space(actor: &str, parent: &Target) -> Result<Option<SpaceRef>, UriError> {
     parent
         .hidden()

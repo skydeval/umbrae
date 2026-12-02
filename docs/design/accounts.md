@@ -75,7 +75,7 @@ A hidden-blocked account is told it's blocked, exactly as with a public block. O
 
 ### Spaces whose members read directly
 
-Group and followers members, and list-space subscribers, read with their own credentials, not through an app. So the owner's client also removes the blocked account from every group it's authority of, the followers space and every list space it owns.
+Group and followers members, and list-space subscribers, read with their own credentials. Members may also read a group or followers space through an app serving it (`tools.umbrae.space.*`), which serves only the current members of its fresh copy. Either way, the owner's client also removes the blocked account from every group it's authority of, the followers space and every list space it owns.
 - The other members see a removal, as for any. The blocked account sees that it lost access. Nobody is told why.
 - The blocked account's records in those spaces drop out of every view, as it's no longer a writer. A credential it already holds lasts until it expires, at most an hour.
 - Unblocking restores no membership: the client offers to re-add the account, and warns before adding a blocked account to a group, followers space or list space.
@@ -118,12 +118,14 @@ Both gates are written by a post's author, in the post's space, at the post's ow
 
 - **`tools.umbrae.threadgate`:**
   - `allow` rules: `#mentionRule`, `#followingRule` (the author's public or hidden follows), `#followerRule` (approved followers) and `#listRule` (one of the author's own personal lists).
-  - An absent `allow` means everyone who can see the post may reply; an empty one means nobody may.
+  - An absent `allow` means everyone who can see the post may reply; an empty one means nobody but the post's author, who is always admitted by its own gate. A rule type a reader doesn't know admits nobody; the gate's other rules still apply.
   - `hiddenReplies` holds up to 300 replies, hidden for everyone but their authors.
 - **`tools.umbrae.postgate`:** `detachedEmbeddingUris` lists quotes shown without the post, and `#disableRule` turns quoting off.
 - **Hidden URIs:** a gate names hidden records only as posts in its own space, or in a community, in any member's space for it.
 
 Gates are enforced where posts are shown. Every member writes into their own repo, so nothing can stop a reply from being written.
+
+**Through an app** (`tools.umbrae.space.*` and the community methods), a post view carries `replyGate`, the root's rule kinds (`mention`, `following`, `follower`, `list`, never a list or who passes), and `viewer.replyDisabled`, computed from exactly the inputs the app enforces with. In groups, followers and everyone spaces, hidden follows and personal lists count only at an app holding a fresh copy of the author's only-me; elsewhere those rules admit nobody, so two apps may show a reply differently.
 
 **In a community** the community's app enforces gates, and it holds only community spaces and public data (see [Gates and reply rules](communities.md#gates-and-reply-rules)):
 - a threadgate governs replies in every member's space, and `hiddenReplies` may name them;
@@ -131,4 +133,4 @@ Gates are enforced where posts are shown. Every member writes into their own rep
 - `#followerRule`, `#listRule` and hidden follows need spaces the app doesn't read, so they admit nobody there, and clients don't offer them for community posts;
 - a gate keeps applying after its post stops showing, until the app syncs its deletion.
 
-Enforcing in views has a side effect: the replies that do show reveal who a rule allows. A `#followingRule` hints at the author's hidden follows. A `#followerRule` shows group members who are approved followers. A `#listRule` shows who's on the list.
+Enforcing in views has a side effect: the replies that do show reveal who a rule allows. A `#followingRule` hints at the author's hidden follows. A `#followerRule` shows group members who are approved followers. A `#listRule` shows who's on the list. A viewer's own `replyDisabled` tells it the same about itself without replying: a viewer admitted only by a hidden follow or a personal list learns so.

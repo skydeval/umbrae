@@ -35,17 +35,25 @@
 //! rules are specific to it:
 //! - **Roots are derived, not claimed** ([`derive_root`]): threadgates,
 //!   `hiddenReplies` and thread assembly use the root the app derives along
-//!   the chain of parents, which it keeps by URI after a post is gone.
+//!   the chain of parents, which it keeps by URI after a post is gone. No
+//!   served post replies to a public one: validation refuses it in every
+//!   `tools.umbrae.space` space.
 //! - **Blocks filter only for their two parties.** A third party sees no
 //!   difference; counts are the community's, unaffected by any block.
 //!   [`reply_disabled`] says when the viewer can't reply.
 
+use crate::access::{can_view_record, can_view_space, SpaceState, ViewContext};
 use crate::community::Role;
 use crate::private::{datetime_ms, sort_at};
+use crate::space::{is_community_space, is_only_me};
 use std::collections::BTreeMap;
 use umbrae_core::cursor;
 use umbrae_core::drisl::Value;
-use umbrae_core::uri::{is_space_uri, SpaceRecordUri};
+use umbrae_core::uri::{is_space_uri, is_valid_tid, SpaceRecordUri, SpaceRef};
+use umbrae_lexicons::{
+    PublicUri, ReplyRule, Threadgate, BSKY_LIKE, BSKY_POST, BSKY_POSTGATE, BSKY_REPOST,
+    BSKY_THREADGATE, EVERYONE_SKEY, FOLLOWERS_SKEY, PRIVATE_APPROVAL, PRIVATE_RULES, SPACE_TYPE,
+};
 
 type Map = BTreeMap<String, Value>;
 
@@ -232,6 +240,14 @@ pub fn open_cursor(secret: &[u8], caller: &str, method: &str, s: &str) -> Option
 /// Threadgates, `hiddenReplies`, thread assembly, `#replyContext.root` and
 /// [`redact_value`] use this, so a reply naming a stand-in or false root
 /// never escapes the real root's gate, and nor does any reply below it.
+///
+/// In Umbrae spaces no served chain reaches a public record: validation
+/// refuses a reply to one, so "a parent the app never saw" is always a
+/// hidden one, and a derived root is never a public record. A post refused
+/// by validation counts as never seen. An app upgrading to 0.11.0
+/// re-validates the posts it holds, drops the refused ones with their kept
+/// roots, discards every kept root that names a public record, and derives
+/// them again, parent before child.
 pub fn derive_root(post: &str, claimed_root: Option<&str>, parent_root: Option<&str>) -> String {
     match claimed_root {
         None => post.to_owned(),
@@ -242,9 +258,275 @@ pub fn derive_root(post: &str, claimed_root: Option<&str>, parent_root: Option<&
 /// `#postView.viewer.replyDisabled`: the viewer can't reply to the post. It
 /// isn't a writer of the community (a reader, or not a member), a threadgate
 /// stops it, or the post's root or parent is a block notice
-/// (`#blockedPost`) for it, as replies are disabled under a block.
+/// (`#blockedPost`) for it, as replies are disabled under a block. The root's
+/// author is always admitted by its own gate ([`gate_admits`]), which the
+/// caller computes `gate_refuses` with.
 pub fn reply_disabled(role: Option<Role>, gate_refuses: bool, blocked_above: bool) -> bool {
     role != Some(Role::Writer) || gate_refuses || blocked_above
+}
+
+/// A rule kind in `#replyGate.allow`: what a threadgate's rule is, never its
+/// input (no list key, no account).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReplyKind {
+    Mention,
+    Following,
+    Follower,
+    List,
+}
+
+impl ReplyKind {
+    /// The `allow` string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReplyKind::Mention => "mention",
+            ReplyKind::Following => "following",
+            ReplyKind::Follower => "follower",
+            ReplyKind::List => "list",
+        }
+    }
+
+    /// A rule's kind.
+    pub fn of(rule: &ReplyRule) -> Option<Self> {
+        match rule {
+            ReplyRule::Mention => Some(ReplyKind::Mention),
+            ReplyRule::Following => Some(ReplyKind::Following),
+            ReplyRule::Follower => Some(ReplyKind::Follower),
+            ReplyRule::List(_) => Some(ReplyKind::List),
+            _ => None,
+        }
+    }
+
+    /// Whether a rule of this kind can admit anyone in `space`: in a
+    /// community space, `follower` and `list` admit nobody.
+    pub fn admits_in(self, space: &SpaceRef) -> bool {
+        !(is_community_space(space) && matches!(self, ReplyKind::Follower | ReplyKind::List))
+    }
+}
+
+/// `#replyGate.allow` for a root post governed by `gate` in `space`: the
+/// gate's rule kinds, deduplicated, in order of first appearance, minus the
+/// kinds that admit nobody there ([`ReplyKind::admits_in`]). `None` when the
+/// gate has no `allow` (anyone who may see the post may reply), so no
+/// `replyGate` is served. An empty list means nobody but the root's author.
+/// Serve it only on the root, only to a viewer who may see it, and never
+/// for a placeholder or on the private surface, where gates are the
+/// client's.
+pub fn effective_reply_kinds(space: &SpaceRef, gate: &Threadgate) -> Option<Vec<ReplyKind>> {
+    let rules = gate.allow.as_ref()?;
+    let mut out = Vec::new();
+    for k in rules.iter().filter_map(ReplyKind::of) {
+        if k.admits_in(space) && !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    Some(out)
+}
+
+/// Whether a root's threadgate admits `viewer` as a replier, for
+/// enforcement and for `replyDisabled` alike, so the bit always matches
+/// what the app enforces:
+/// - no gate, or a gate without `allow`: yes;
+/// - the root's author: always, by its own gate;
+/// - otherwise some rule passes, by `passes` (the app's evaluation with
+///   the inputs it holds, which answers false for an input it can't
+///   evaluate or whose copy isn't fresh); in a community space, `follower`
+///   and `list` rules admit nobody whatever `passes` says.
+///
+/// Rule types the reader doesn't know never reach here: validation drops
+/// them, so they admit nobody.
+pub fn gate_admits(
+    viewer: &str,
+    root: &SpaceRecordUri,
+    gate: Option<&Threadgate>,
+    passes: impl Fn(&ReplyRule) -> bool,
+) -> bool {
+    let Some(rules) = gate.and_then(|g| g.allow.as_ref()) else {
+        return true;
+    };
+    viewer == root.author()
+        || rules
+            .iter()
+            .any(|r| ReplyKind::of(r).is_some_and(|k| k.admits_in(root.space())) && passes(r))
+}
+
+/// What an app knows of a public post's `app.bsky.feed.postgate`, for a
+/// hidden quote of it. Read from public data the app holds (its own index,
+/// or the AppView at the quote's ingest), never from the quoted author's
+/// PDS on demand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PublicPostgate {
+    /// No postgate, or one without `#disableRule`.
+    None,
+    /// `#disableRule`: quoting is off.
+    Disabled,
+    /// Not known yet: treated as disabled (fail closed).
+    Unknown,
+}
+
+impl PublicPostgate {
+    /// Whether a hidden quote of the post is detached: served with its
+    /// `quote` as a `#detachedPost` naming the public URI (the quoted
+    /// author detached it), left out of `listInteractions` on the public
+    /// subject, and giving no `quote` notification. The quoting post itself
+    /// still shows, and its own `viewer.embeddingDisabled` keeps meaning its
+    /// own postgate.
+    pub fn detaches(self) -> bool {
+        self != PublicPostgate::None
+    }
+}
+
+/// Whether a hidden quote of a public post is listed to `caller` by
+/// `tools.umbrae.space.listInteractions` on that public subject: the caller
+/// may see the quoting post in its space now (so quotes from spaces it
+/// isn't served are never listed), and the public postgate doesn't detach
+/// it.
+pub fn public_quote_listed(
+    caller: &str,
+    quote: &SpaceRecordUri,
+    state: &SpaceState,
+    ctx: &impl ViewContext,
+    postgate: PublicPostgate,
+) -> bool {
+    !postgate.detaches() && can_view_record(Some(caller), quote, state, ctx)
+}
+
+/// The kinds of space `tools.umbrae.space.*` serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ServedKind {
+    Group,
+    Followers,
+    OnlyMe,
+    Everyone,
+}
+
+impl ServedKind {
+    /// A `tools.umbrae.space` space this family may serve, by its key;
+    /// `None` for the profile and block spaces, community spaces and every
+    /// other space type.
+    pub fn of(space: &SpaceRef) -> Option<Self> {
+        if space.space_type() != SPACE_TYPE {
+            return None;
+        }
+        let k = space.skey();
+        if is_valid_tid(k) {
+            Some(ServedKind::Group)
+        } else if k == FOLLOWERS_SKEY {
+            Some(ServedKind::Followers)
+        } else if is_only_me(space) {
+            Some(ServedKind::OnlyMe)
+        } else if k == EVERYONE_SKEY {
+            Some(ServedKind::Everyone)
+        } else {
+            None
+        }
+    }
+
+    /// `#spaceView.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ServedKind::Group => "group",
+            ServedKind::Followers => "followers",
+            ServedKind::OnlyMe => "onlyMe",
+            ServedKind::Everyone => "everyone",
+        }
+    }
+}
+
+/// Whether an app's copy of a space is fresh: it holds an unexpired
+/// credential for it, and its last sync with it succeeded. A copy that
+/// isn't fresh is served to nobody. A failed sync alone doesn't make the
+/// space wanted, since a new token doesn't cure a host outage.
+pub fn is_fresh(credential_expires_at: Option<i64>, last_sync_ok: bool, now: i64) -> bool {
+    last_sync_ok && credential_expires_at.is_some_and(|exp| exp > now)
+}
+
+/// Whether this app serves `caller` the space `state` describes through
+/// `tools.umbrae.space.*`. `fresh` is [`is_fresh`] for its copy;
+/// `managing_here` says the app is the `managingApp` of the space's
+/// published policy. For an everyone space, `state.members` is that app's
+/// own admission table, with `read` for the accounts it admits for read.
+/// - **a group or followers space:** a fresh copy, whose policy passes
+///   `check_policy`, to its authority and the current members with `read`
+///   in the copy's published member list ([`can_view_space`]);
+/// - **only-me:** a fresh copy, to its authority alone;
+/// - **an everyone space:** only at its managing app, from a fresh copy,
+///   to its authority and the accounts admitted for read now (a labeler
+///   admitted for write alone gets nothing);
+/// - **anything else** (the profile and block spaces, community spaces,
+///   other space types): never.
+///
+/// A space not served answers exactly as a missing one does. A moderator
+/// gets the answer its membership gives.
+pub fn serves_space(
+    caller: &str,
+    state: &SpaceState,
+    fresh: bool,
+    managing_here: bool,
+    ctx: &impl ViewContext,
+) -> bool {
+    let Some(kind) = ServedKind::of(&state.space) else {
+        return false;
+    };
+    if !fresh || state.deleted {
+        return false;
+    }
+    match kind {
+        ServedKind::OnlyMe => caller == state.space.authority(),
+        ServedKind::Group | ServedKind::Followers => can_view_space(Some(caller), state, ctx),
+        ServedKind::Everyone => managing_here && can_view_space(Some(caller), state, ctx),
+    }
+}
+
+/// The most `getUnreadCount` answers: a count of this many means this many
+/// or more.
+pub const UNREAD_CAP: usize = 1000;
+
+/// What `getUnreadCount` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnreadCount {
+    pub count: usize,
+    /// The app stopped before examining every candidate (at
+    /// [`UNREAD_CAP`], or at its own work bound): the count is a lower
+    /// bound, which clients show as "N+".
+    pub lower_bound: bool,
+}
+
+/// Count unread notifications over `candidates`, newest first: each is
+/// `None` where the live check hides it from the caller now, or whether
+/// it's unread. Counting stops at [`UNREAD_CAP`] unread items, or after
+/// examining `work_bound` candidates (at least [`UNREAD_CAP`]), so a flood
+/// of candidates that fail the live check (a removed member's old
+/// community, spam mentions in a space the caller can't read) never makes
+/// the count scan without bound.
+pub fn count_unread(
+    candidates: impl IntoIterator<Item = Option<bool>>,
+    work_bound: usize,
+) -> UnreadCount {
+    let bound = work_bound.max(UNREAD_CAP);
+    let mut it = candidates.into_iter();
+    let mut count = 0;
+    let mut examined = 0;
+    while count < UNREAD_CAP && examined < bound {
+        let Some(c) = it.next() else {
+            return UnreadCount {
+                count,
+                lower_bound: false,
+            };
+        };
+        examined += 1;
+        if c == Some(true) {
+            count += 1;
+        }
+    }
+    // Stopped at the cap or the bound: a lower bound if anything is left.
+    let more = it.next().is_some();
+    UnreadCount {
+        count,
+        lower_bound: more,
+    }
 }
 
 /// An embed that keeps its media when its record goes.
@@ -286,15 +568,106 @@ pub fn redact_value(
     derived_root: Option<&str>,
     visible: impl Fn(&SpaceRecordUri) -> bool,
 ) -> Option<Map> {
+    let follow = |t: &str| followable(t, &visible);
+    redact_with(value, &follow, |v| keep_reply(v, derived_root, &follow))
+}
+
+/// A private-space record's value as every private read method serves it
+/// (`tools.umbrae.private.*`, and the private items of
+/// `tools.umbrae.notification.*`): [`redact_value`]'s rule, with each
+/// reference's visibility decided by the private read surface. `space` is
+/// the private space; `held` says whether it holds a record, and `visible`
+/// whether the viewer may see a held one now (`private_read` shows it).
+/// - **An owner's alias** (an `at://` URI under the owner's DID in one of
+///   the five native collections) is mapped to its `at:space` form for the
+///   visibility test only: an alias of a held record the viewer can't see
+///   is removed; one of a visible record, or of nothing held, stays as the
+///   stored string.
+/// - **A URI naming the owner's rules or an approval,** in either form, is
+///   always removed, whatever is held, so its fate tells a writer nothing.
+/// - **Any other public `at://` reference** stays.
+/// - **An `at:space` reference** stays when it names a held record the
+///   viewer may see, or the owner's record in this space that's no longer
+///   held (deleted, or moved out on going public); otherwise it goes, by the
+///   smallest-enclosing-object rule.
+/// - **`reply`** stays when every reference in it stays by these rules. It
+///   isn't tied to a derived root, as it is in communities.
+///
+/// A record whose required reference goes (a like of a post the viewer
+/// can't see) is `None`: left out of lists, `notFound` in `getRecords`.
+pub fn redact_private_value(
+    value: &Map,
+    space: &SpaceRef,
+    held: impl Fn(&SpaceRecordUri) -> bool,
+    visible: impl Fn(&SpaceRecordUri) -> bool,
+) -> Option<Map> {
+    let follow = |t: &str| private_followable(t, space, &held, &visible);
+    redact_with(value, &follow, |v| intact(v, &follow))
+}
+
+/// The native collections an owner's public alias may name.
+const ALIASED: [&str; 5] = [
+    BSKY_POST,
+    BSKY_REPOST,
+    BSKY_LIKE,
+    BSKY_THREADGATE,
+    BSKY_POSTGATE,
+];
+
+fn private_followable(
+    t: &str,
+    space: &SpaceRef,
+    held: &impl Fn(&SpaceRecordUri) -> bool,
+    visible: &impl Fn(&SpaceRecordUri) -> bool,
+) -> bool {
+    let owner = space.authority();
+    let private_meta = |c: &str| c == PRIVATE_RULES || c == PRIVATE_APPROVAL;
+    if is_space_uri(t) {
+        let Ok(u) = SpaceRecordUri::parse(t) else {
+            return false;
+        };
+        if u.space() == space && private_meta(u.collection()) {
+            return false;
+        }
+        if held(&u) {
+            return visible(&u);
+        }
+        // The owner's own record here, no longer held: left as stored.
+        return u.space() == space && u.author() == owner;
+    }
+    let Some(p) = PublicUri::parse(t) else {
+        return true;
+    };
+    if p.did != owner {
+        return true;
+    }
+    if private_meta(&p.collection) {
+        return false;
+    }
+    if ALIASED.contains(&p.collection.as_str()) {
+        if let Ok(u) = space.record(&p.did, &p.collection, &p.rkey) {
+            if held(&u) {
+                return visible(&u);
+            }
+        }
+    }
+    true
+}
+
+fn redact_with(
+    value: &Map,
+    follow: &dyn Fn(&str) -> bool,
+    keep_reply: impl Fn(&Value) -> bool,
+) -> Option<Map> {
     let mut out = Map::new();
     for (k, v) in value {
         if k == "reply" {
-            if keep_reply(v, derived_root, &visible) {
+            if keep_reply(v) {
                 out.insert(k.clone(), v.clone());
             }
             continue;
         }
-        match walk(v, &visible) {
+        match walk(v, follow) {
             Some(x) => {
                 out.insert(k.clone(), x);
             }
@@ -310,20 +683,16 @@ fn followable(t: &str, visible: &impl Fn(&SpaceRecordUri) -> bool) -> bool {
 }
 
 /// Whether nothing in `v` would be removed.
-fn intact(v: &Value, visible: &impl Fn(&SpaceRecordUri) -> bool) -> bool {
+fn intact(v: &Value, follow: &dyn Fn(&str) -> bool) -> bool {
     match v {
-        Value::Text(t) => followable(t, visible),
-        Value::Array(a) => a.iter().all(|x| intact(x, visible)),
-        Value::Map(m) => m.values().all(|x| intact(x, visible)),
+        Value::Text(t) => follow(t),
+        Value::Array(a) => a.iter().all(|x| intact(x, follow)),
+        Value::Map(m) => m.values().all(|x| intact(x, follow)),
         _ => true,
     }
 }
 
-fn keep_reply(
-    v: &Value,
-    derived_root: Option<&str>,
-    visible: &impl Fn(&SpaceRecordUri) -> bool,
-) -> bool {
+fn keep_reply(v: &Value, derived_root: Option<&str>, follow: &dyn Fn(&str) -> bool) -> bool {
     let Value::Map(m) = v else {
         return false;
     };
@@ -335,25 +704,25 @@ fn keep_reply(
         _ => None,
     };
     match (uri("root"), uri("parent")) {
-        (Some(root), Some(_)) => derived_root == Some(root) && intact(v, visible),
+        (Some(root), Some(_)) => derived_root == Some(root) && intact(v, follow),
         _ => false,
     }
 }
 
 /// `v` with its unfollowable references removed, or `None` when `v` itself
 /// goes.
-fn walk(v: &Value, visible: &impl Fn(&SpaceRecordUri) -> bool) -> Option<Value> {
+fn walk(v: &Value, follow: &dyn Fn(&str) -> bool) -> Option<Value> {
     match v {
-        Value::Text(t) => followable(t, visible).then(|| v.clone()),
+        Value::Text(t) => follow(t).then(|| v.clone()),
         Value::Array(a) => {
-            let kept: Vec<Value> = a.iter().filter_map(|x| walk(x, visible)).collect();
+            let kept: Vec<Value> = a.iter().filter_map(|x| walk(x, follow)).collect();
             (a.is_empty() || !kept.is_empty()).then_some(Value::Array(kept))
         }
         Value::Map(m) => {
             let mut out = Map::new();
             let mut lost = Vec::new();
             for (k, x) in m {
-                match walk(x, visible) {
+                match walk(x, follow) {
                     Some(y) => {
                         out.insert(k.clone(), y);
                     }
@@ -632,10 +1001,6 @@ mod tests {
         assert!(!redact_value(&ok, None, visible)
             .unwrap()
             .contains_key("reply"));
-        // A public root and parent stay.
-        let public = "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa5";
-        let p = post(&[("reply", reply(public, public))]);
-        assert_eq!(redact_value(&p, Some(public), visible), Some(p.clone()));
     }
 
     #[test]
@@ -873,5 +1238,455 @@ mod tests {
         assert!(redact_value(&quoting, None, for_viewer(ALICE))
             .unwrap()
             .contains_key("embed"));
+    }
+
+    mod part2 {
+        use super::*;
+        use crate::access::Members;
+        use crate::handoff::{wanted, Held};
+        use crate::space::{
+            everyone_space, group_policy, group_space, only_me_space, private_space,
+        };
+        use umbrae_core::policy::MemberAccess;
+        use umbrae_lexicons::{
+            validate_record, Record, RULE_FOLLOWER, RULE_FOLLOWING, RULE_LIST, RULE_MENTION,
+            THREADGATE,
+        };
+
+        const DAN: &str = "did:plc:danddddddddddddddddddddd";
+        const G1: &str = "3mbbbbbbbbbb2";
+        const G2: &str = "3mbbbbbbbbbb3";
+        const PUBLIC: &str =
+            "at://did:plc:carolcccccccccccccccccccc/app.bsky.feed.post/3mbaaaaaaaaa5";
+
+        struct Open;
+        impl ViewContext for Open {
+            fn is_active(&self, _: &str) -> Tri {
+                Tri::Yes
+            }
+            fn blocked(&self, _: &str, _: &str) -> Tri {
+                Tri::No
+            }
+        }
+
+        fn rw() -> MemberAccess {
+            MemberAccess {
+                read: true,
+                write: true,
+            }
+        }
+
+        /// A group of Alice's with these members.
+        fn group(key: &str, members: &[(&str, MemberAccess)]) -> SpaceState {
+            let mut s = SpaceState::new(group_space(ALICE, key).unwrap(), Some(group_policy(None)));
+            let mut m = Members::default();
+            for (d, a) in members {
+                m.insert(d, *a);
+            }
+            s.members = m;
+            s
+        }
+
+        fn rule_value(ty: &str) -> Value {
+            if ty == RULE_LIST {
+                Value::Map(map(&[("$type", t(ty)), ("list", t("3mbaaaaaaaab6"))]))
+            } else {
+                Value::Map(map(&[("$type", t(ty))]))
+            }
+        }
+
+        /// A validated threadgate on Alice's post at 3mbaaaaaaaaa2 in
+        /// `space`, with these rule types (unknown ones included).
+        fn gate(space: &SpaceRef, rules: &[&str]) -> Threadgate {
+            let at = space.record(ALICE, THREADGATE, "3mbaaaaaaaaa2").unwrap();
+            let post_uri = space.record(ALICE, POST, "3mbaaaaaaaaa2").unwrap();
+            let v = map(&[
+                ("$type", t(THREADGATE)),
+                ("post", t(&post_uri.to_string())),
+                (
+                    "allow",
+                    Value::Array(rules.iter().map(|r| rule_value(r)).collect()),
+                ),
+                ("createdAt", t("2025-01-26T10:00:00Z")),
+            ]);
+            match validate_record(&at, &v) {
+                Ok(Some(Record::Threadgate(g))) => *g,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        #[test]
+        fn reply_kinds_by_space_type() {
+            let g = group_space(ALICE, G1).unwrap();
+            let c = community_space(ALICE, &art()).unwrap();
+            let all = [
+                RULE_FOLLOWER,
+                RULE_MENTION,
+                RULE_LIST,
+                RULE_FOLLOWER,
+                RULE_FOLLOWING,
+            ];
+            // Order of first appearance, deduplicated.
+            assert_eq!(
+                effective_reply_kinds(&g, &gate(&g, &all)),
+                Some(vec![
+                    ReplyKind::Follower,
+                    ReplyKind::Mention,
+                    ReplyKind::List,
+                    ReplyKind::Following
+                ])
+            );
+            // A community drops follower and list: those alone give [].
+            assert_eq!(
+                effective_reply_kinds(&c, &gate(&c, &[RULE_FOLLOWER, RULE_LIST])),
+                Some(vec![])
+            );
+            assert_eq!(
+                effective_reply_kinds(&c, &gate(&c, &all)),
+                Some(vec![ReplyKind::Mention, ReplyKind::Following])
+            );
+            // An unknown rule type is dropped at validation: it admits nobody.
+            let other = "tools.umbrae.threadgate#someFutureRule";
+            assert_eq!(
+                effective_reply_kinds(&g, &gate(&g, &[other, RULE_MENTION])),
+                Some(vec![ReplyKind::Mention])
+            );
+            // No allow: no replyGate.
+            let mut open = gate(&g, &[]);
+            open.allow = None;
+            assert_eq!(effective_reply_kinds(&g, &open), None);
+            assert_eq!(
+                [
+                    ReplyKind::Mention,
+                    ReplyKind::Following,
+                    ReplyKind::Follower,
+                    ReplyKind::List
+                ]
+                .map(ReplyKind::as_str),
+                ["mention", "following", "follower", "list"]
+            );
+        }
+
+        #[test]
+        fn the_roots_author_is_always_admitted_and_unknown_rules_admit_nobody() {
+            let g = group_space(ALICE, G1).unwrap();
+            let root = g.record(ALICE, POST, "3mbaaaaaaaaa2").unwrap();
+            // allow: [] admits only the author.
+            let empty = gate(&g, &[]);
+            assert!(gate_admits(ALICE, &root, Some(&empty), |_| true));
+            assert!(!gate_admits(BOB, &root, Some(&empty), |_| true));
+            // One unknown rule beside mention: only a mentioned account (and
+            // the author) gets in; the unknown rule lets nobody through.
+            let other = "tools.umbrae.threadgate#someFutureRule";
+            let g2 = gate(&g, &[other, RULE_MENTION]);
+            let mentioned =
+                |v: &'static str| move |r: &ReplyRule| *r == ReplyRule::Mention && v == BOB;
+            assert!(gate_admits(BOB, &root, Some(&g2), mentioned(BOB)));
+            assert!(!gate_admits(CAROL, &root, Some(&g2), mentioned(CAROL)));
+            assert!(gate_admits(ALICE, &root, Some(&g2), |_| false));
+            // Only unknown rules: like an empty allow.
+            let g3 = gate(&g, &[other]);
+            assert!(!gate_admits(BOB, &root, Some(&g3), |_| true));
+            // No gate: anyone.
+            assert!(gate_admits(CAROL, &root, None, |_| false));
+            // In a community, follower and list admit nobody, whatever the
+            // app's evaluation would say; the bit follows.
+            let c = community_space(ALICE, &art()).unwrap();
+            let croot = c.record(ALICE, POST, "3mbaaaaaaaaa2").unwrap();
+            let cg = gate(&c, &[RULE_FOLLOWER]);
+            assert!(!gate_admits(BOB, &croot, Some(&cg), |_| true));
+            assert!(reply_disabled(
+                Some(Role::Writer),
+                !gate_admits(BOB, &croot, Some(&cg), |_| true),
+                false
+            ));
+            assert!(!reply_disabled(
+                Some(Role::Writer),
+                !gate_admits(ALICE, &croot, Some(&cg), |_| true),
+                false
+            ));
+        }
+
+        #[test]
+        fn which_spaces_an_app_serves_to_whom() {
+            let reader_only = MemberAccess {
+                read: true,
+                write: false,
+            };
+            let write_only = MemberAccess {
+                read: false,
+                write: true,
+            };
+            let g = group(G1, &[(BOB, rw()), (DAN, reader_only)]);
+            // Members and the authority, from a fresh copy; not Carol.
+            for who in [ALICE, BOB, DAN] {
+                assert!(serves_space(who, &g, true, false, &Open), "{who}");
+            }
+            assert!(!serves_space(CAROL, &g, true, false, &Open));
+            // Not fresh: nobody, the authority included.
+            for who in [ALICE, BOB] {
+                assert!(!serves_space(who, &g, false, false, &Open), "{who}");
+            }
+            // Only-me: its authority alone.
+            let me = SpaceState::new(
+                only_me_space(ALICE).unwrap(),
+                Some(crate::space::only_me_policy()),
+            );
+            assert!(serves_space(ALICE, &me, true, false, &Open));
+            assert!(!serves_space(BOB, &me, true, false, &Open));
+            // Everyone: only at its managing app, to accounts admitted for
+            // read; a labeler admitted for write alone gets nothing.
+            let mut ev = SpaceState::new(everyone_space(ALICE).unwrap(), Some(managed_policy(APP)));
+            let mut m = Members::default();
+            m.insert(BOB, rw());
+            m.insert(DAN, write_only);
+            ev.members = m;
+            assert!(serves_space(BOB, &ev, true, true, &Open));
+            assert!(!serves_space(BOB, &ev, true, false, &Open));
+            assert!(!serves_space(DAN, &ev, true, true, &Open));
+            assert!(!serves_space(CAROL, &ev, true, true, &Open));
+            // Never a community space, the profile or block space, or another
+            // space type.
+            let c = SpaceState::new(
+                community_space(BOB, &art()).unwrap(),
+                Some(managed_policy(APP)),
+            );
+            assert!(!serves_space(BOB, &c, true, true, &Open));
+            for k in ["profile", "blocks"] {
+                let s = SpaceState::new(
+                    SpaceRef::new(ALICE, SPACE_TYPE, k).unwrap(),
+                    Some(group_policy(None)),
+                );
+                assert!(!serves_space(ALICE, &s, true, true, &Open), "{k}");
+            }
+            let p = SpaceState::new(private_space(ALICE).unwrap(), Some(managed_policy(APP)));
+            assert!(!serves_space(ALICE, &p, true, true, &Open));
+            assert_eq!(
+                ServedKind::of(&g.space).map(ServedKind::as_str),
+                Some("group")
+            );
+            assert_eq!(
+                ServedKind::of(&me.space).map(ServedKind::as_str),
+                Some("onlyMe")
+            );
+        }
+
+        #[test]
+        fn a_failed_sync_unserves_the_copy_without_making_it_wanted() {
+            let now = 1_733_100_000;
+            let g = group(G1, &[(BOB, rw())]);
+            // An unexpired credential, but the last sync failed: not fresh,
+            // so Bob, a member, gets SpaceNotFound.
+            let fresh = is_fresh(Some(now + 1800), false, now);
+            assert!(!fresh);
+            assert!(!serves_space(BOB, &g, fresh, false, &Open));
+            // And the space isn't wanted: a new token doesn't cure a host
+            // outage, and the credential isn't due.
+            let held = |exp: i64| Held {
+                space: &g.space,
+                caller_may_delegate: true,
+                caller_may_read: true,
+                credential_expires_at: Some(exp),
+                in_flight: false,
+            };
+            assert!(wanted([held(now + 1800)], now, 300).is_empty());
+            // A lapsed credential: unserved, and wanted.
+            assert!(!is_fresh(Some(now - 1), true, now));
+            assert_eq!(wanted([held(now - 1)], now, 300), [g.space.to_string()]);
+            // Unexpired and synced: fresh.
+            assert!(is_fresh(Some(now + 1), true, now));
+            assert!(!is_fresh(None, true, now));
+        }
+
+        #[test]
+        fn public_quotes_list_only_from_spaces_the_caller_reads() {
+            // Dan is in G1 only. Hidden quotes of Carol's public post sit in
+            // G1 (Bob's) and G2 (Bob's again): Dan's listInteractions on the
+            // public post lists G1's and never G2's.
+            let g1 = group(G1, &[(BOB, rw()), (DAN, rw())]);
+            let g2 = group(G2, &[(BOB, rw())]);
+            let q1 = g1.space.record(BOB, POST, "3mbaaaaaaaaa6").unwrap();
+            let q2 = g2.space.record(BOB, POST, "3mbaaaaaaaaa7").unwrap();
+            for q in [&q1, &q2] {
+                let v = post(&[(
+                    "embed",
+                    Value::Map(map(&[
+                        ("$type", t("app.bsky.embed.record")),
+                        ("record", sref(PUBLIC)),
+                    ])),
+                )]);
+                assert!(validate_record(q, &v).is_ok());
+            }
+            let listed: Vec<&SpaceRecordUri> = [(&q1, &g1), (&q2, &g2)]
+                .into_iter()
+                .filter(|(q, s)| public_quote_listed(DAN, q, s, &Open, PublicPostgate::None))
+                .map(|(q, _)| q)
+                .collect();
+            assert_eq!(listed, [&q1]);
+            // A postgate that disables quoting, or one not known yet, leaves
+            // the quote out and detaches it.
+            for pg in [PublicPostgate::Disabled, PublicPostgate::Unknown] {
+                assert!(pg.detaches());
+                assert!(!public_quote_listed(DAN, &q1, &g1, &Open, pg));
+            }
+            assert!(!PublicPostgate::None.detaches());
+        }
+
+        #[test]
+        fn the_unread_count_is_bounded_by_work_not_only_by_results() {
+            use std::cell::Cell;
+            // A flood of candidates that fail the live check: the count stops
+            // at the work bound and says it's a lower bound.
+            let pulled = Cell::new(0usize);
+            let flood = std::iter::repeat_with(|| {
+                pulled.set(pulled.get() + 1);
+                None
+            })
+            .take(1_000_000);
+            let c = count_unread(flood, 2000);
+            assert_eq!(
+                c,
+                UnreadCount {
+                    count: 0,
+                    lower_bound: true
+                }
+            );
+            assert!(pulled.get() <= 2001, "{}", pulled.get());
+            // The bound is never below the cap.
+            let c = count_unread(std::iter::repeat_n(Some(true), 1500), 10);
+            assert_eq!(
+                c,
+                UnreadCount {
+                    count: UNREAD_CAP,
+                    lower_bound: true
+                }
+            );
+            // Everything examined: exact.
+            let mixed = [Some(true), None, Some(false), Some(true)];
+            assert_eq!(
+                count_unread(mixed, 2000),
+                UnreadCount {
+                    count: 2,
+                    lower_bound: false
+                }
+            );
+            let exact = std::iter::repeat_n(Some(true), UNREAD_CAP);
+            assert_eq!(
+                count_unread(exact, 2000),
+                UnreadCount {
+                    count: UNREAD_CAP,
+                    lower_bound: false
+                }
+            );
+        }
+
+        // ---- the private surface's redaction
+
+        fn pspace() -> SpaceRef {
+            private_space(ALICE).unwrap()
+        }
+
+        fn at_p(author: &str, coll: &str, rkey: &str) -> String {
+            pspace().record(author, coll, rkey).unwrap().to_string()
+        }
+
+        fn alias(coll: &str, rkey: &str) -> String {
+            format!("at://{ALICE}/{coll}/{rkey}")
+        }
+
+        fn bpost(extra: &[(&str, Value)]) -> Map {
+            let mut m = map(&[
+                ("$type", t(BSKY_POST)),
+                ("text", t("hi")),
+                ("createdAt", t("2025-01-26T10:00:00Z")),
+            ]);
+            m.extend(extra.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+            m
+        }
+
+        fn embed(u: &str) -> Value {
+            Value::Map(map(&[
+                ("$type", t("app.bsky.embed.record")),
+                ("record", sref(u)),
+            ]))
+        }
+
+        /// Held in Alice's private space: her o1 (visible), o2 (taken
+        /// down: held, not visible), and Bob's b1 (visible).
+        fn held(u: &SpaceRecordUri) -> bool {
+            u.space() == &pspace()
+                && ["3mbpaaaaaaa21", "3mbpaaaaaaa22", "3mbpaaaaaaa23"].contains(&u.rkey())
+        }
+
+        fn shown(u: &SpaceRecordUri) -> bool {
+            held(u) && u.rkey() != "3mbpaaaaaaa22"
+        }
+
+        fn redact(v: &Map) -> Option<Map> {
+            redact_private_value(v, &pspace(), held, shown)
+        }
+
+        #[test]
+        fn private_redaction() {
+            let o1 = at_p(ALICE, BSKY_POST, "3mbpaaaaaaa21");
+            let o2 = at_p(ALICE, BSKY_POST, "3mbpaaaaaaa22");
+            let gone = at_p(ALICE, BSKY_POST, "3mbpaaaaaaa29");
+            let bobs_gone = at_p(BOB, BSKY_POST, "3mbpaaaaaaa28");
+            // A child of an unavailable parent carries no reply.
+            let r = redact(&bpost(&[("reply", reply(&o1, &o2))])).unwrap();
+            assert!(!r.contains_key("reply"));
+            // A reply to visible posts keeps it, with no derived root.
+            let ok = bpost(&[("reply", reply(&o1, &o1))]);
+            assert_eq!(redact(&ok), Some(ok.clone()));
+            // The owner's moved reply keeps its public refs.
+            let moved = bpost(&[("reply", reply(PUBLIC, PUBLIC))]);
+            assert_eq!(redact(&moved), Some(moved.clone()));
+            // Going public: an owner's at:space reference to a post no longer
+            // held stays as stored, so Bob's in-boundary reply keeps it.
+            let after = bpost(&[("reply", reply(&gone, &gone))]);
+            assert_eq!(redact(&after), Some(after.clone()));
+            // Another account's at:space post that isn't held goes.
+            let r = redact(&bpost(&[("embed", embed(&bobs_gone))])).unwrap();
+            assert!(!r.contains_key("embed"));
+            // A like of a post the viewer can't see is left out.
+            let like = map(&[
+                ("$type", t(BSKY_LIKE)),
+                ("subject", sref(&o2)),
+                ("createdAt", t("2025-01-26T10:00:00Z")),
+            ]);
+            assert_eq!(redact(&like), None);
+            // A quote of an unavailable in-space post loses its embed.
+            let r = redact(&bpost(&[("embed", embed(&o2))])).unwrap();
+            assert!(!r.contains_key("embed"));
+            // Aliases: of a held post the viewer can't see, removed; of a
+            // visible one, served as the stored string; of nothing held,
+            // left as stored.
+            let a2 = alias(BSKY_POST, "3mbpaaaaaaa22");
+            let r = redact(&bpost(&[("embed", embed(&a2))])).unwrap();
+            assert!(!r.contains_key("embed"));
+            for keep in [
+                alias(BSKY_POST, "3mbpaaaaaaa21"),
+                alias(BSKY_POST, "3mbpaaaaaaa27"),
+            ] {
+                let v = bpost(&[("embed", embed(&keep))]);
+                assert_eq!(redact(&v), Some(v.clone()), "{keep}");
+            }
+            let r = redact(&bpost(&[("reply", reply(&o1, &a2))])).unwrap();
+            assert!(!r.contains_key("reply"));
+            // The owner's rules or an approval, in either form, held or not:
+            // always removed.
+            for u in [
+                alias(PRIVATE_RULES, "self"),
+                at_p(ALICE, PRIVATE_RULES, "self"),
+                at_p(ALICE, PRIVATE_APPROVAL, "3mbpaaaaaaa26"),
+                alias(PRIVATE_APPROVAL, "3mbpaaaaaaa26"),
+            ] {
+                let r = redact(&bpost(&[("embed", embed(&u))])).unwrap();
+                assert!(!r.contains_key("embed"), "{u}");
+            }
+            // Other public references stay.
+            let v = bpost(&[("embed", embed(PUBLIC))]);
+            assert_eq!(redact(&v), Some(v.clone()));
+        }
     }
 }

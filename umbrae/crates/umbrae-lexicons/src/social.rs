@@ -213,7 +213,9 @@ pub enum ReplyRule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Threadgate {
     pub post: SpaceRecordUri,
-    /// `None`: everyone who can see the post. Empty: nobody.
+    /// `None`: everyone who can see the post. Empty: nobody but the post's
+    /// author. Rule types this reader doesn't know are dropped, so they
+    /// admit nobody.
     pub allow: Option<Vec<ReplyRule>>,
     pub hidden_replies: Vec<SpaceRecordUri>,
     pub created_at: String,
@@ -593,11 +595,16 @@ pub(crate) fn threadgate(m: &Map, uri: &SpaceRecordUri) -> Result<Threadgate, In
     let hidden_replies = posts_here(m.get("hiddenReplies"), uri.space(), 300)?;
     let allow = match m.get("allow") {
         None => None,
+        // An unknown rule type is dropped, so it admits nobody: the gate
+        // keeps its known rules (fail closed).
         Some(Value::Array(rules)) if rules.len() <= 5 => Some(
             rules
                 .iter()
                 .map(reply_rule)
-                .collect::<Result<Vec<_>, _>>()?,
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect(),
         ),
         Some(_) => return Err(Invalid("allow must be an array of at most 5 rules")),
     };
@@ -620,13 +627,22 @@ pub(crate) fn postgate(m: &Map, uri: &SpaceRecordUri) -> Result<Postgate, Invali
     let disable_quotes = match m.get("embeddingRules") {
         None => false,
         Some(Value::Array(rules)) if rules.len() <= 5 => {
+            // An unknown rule type disables nothing; the known one must be
+            // exactly the disable rule.
+            let mut disable = false;
             for r in rules {
                 match r {
-                    Value::Map(r) if r.len() == 1 && rule_type(r) == Some(RULE_DISABLE) => {}
-                    _ => return Err(Invalid("unknown embedding rule")),
+                    Value::Map(r) if rule_type(r) == Some(RULE_DISABLE) => {
+                        if r.len() != 1 {
+                            return Err(Invalid("a disable rule carries nothing else"));
+                        }
+                        disable = true;
+                    }
+                    Value::Map(r) if rule_type(r).is_some() => {}
+                    _ => return Err(Invalid("an embedding rule is an object with a $type")),
                 }
             }
-            !rules.is_empty()
+            disable
         }
         Some(_) => return Err(Invalid("embeddingRules must be an array of at most 5")),
     };
@@ -684,22 +700,25 @@ fn posts_here(
         .collect()
 }
 
-fn reply_rule(v: &Value) -> Result<ReplyRule, Invalid> {
+/// A reply rule; `None` for a rule type this reader doesn't know, which
+/// admits nobody.
+fn reply_rule(v: &Value) -> Result<Option<ReplyRule>, Invalid> {
     let r = match v {
         Value::Map(r) => r,
         _ => return Err(Invalid("a reply rule must be an object")),
     };
     match rule_type(r) {
-        Some(RULE_MENTION) => Ok(ReplyRule::Mention),
-        Some(RULE_FOLLOWING) => Ok(ReplyRule::Following),
-        Some(RULE_FOLLOWER) => Ok(ReplyRule::Follower),
+        Some(RULE_MENTION) => Ok(Some(ReplyRule::Mention)),
+        Some(RULE_FOLLOWING) => Ok(Some(ReplyRule::Following)),
+        Some(RULE_FOLLOWER) => Ok(Some(ReplyRule::Follower)),
         Some(RULE_LIST) => match r.get("list") {
-            Some(Value::Text(k)) if is_valid_tid(k) => Ok(ReplyRule::List(k.clone())),
+            Some(Value::Text(k)) if is_valid_tid(k) => Ok(Some(ReplyRule::List(k.clone()))),
             _ => Err(Invalid(
                 "a list rule names the author's own list by TID key",
             )),
         },
-        _ => Err(Invalid("unknown reply rule")),
+        Some(_) => Ok(None),
+        None => Err(Invalid("a reply rule has a $type")),
     }
 }
 
@@ -1503,9 +1522,36 @@ mod tests {
         ]))]);
         assert!(validate_record(&gate_at, &g(&[("allow", sneaky_rule)])).is_err());
         assert!(validate_record(&gate_at, &g(&[("via", t(&elsewhere))])).is_err());
-        // Unknown rules and malformed list rules refuse.
-        let unknown = Value::Array(vec![rule("tools.umbrae.threadgate#other")]);
-        assert!(validate_record(&gate_at, &g(&[("allow", unknown)])).is_err());
+        // An unknown rule type keeps the gate and admits nobody: the known
+        // rules beside it still apply (fail closed).
+        let unknown = Value::Array(vec![
+            rule("tools.umbrae.threadgate#other"),
+            rule(RULE_MENTION),
+        ]);
+        match validate_record(&gate_at, &g(&[("allow", unknown)]))
+            .unwrap()
+            .unwrap()
+        {
+            Record::Threadgate(x) => assert_eq!(x.allow, Some(vec![ReplyRule::Mention])),
+            other => panic!("{other:?}"),
+        }
+        let only_unknown = Value::Array(vec![rule("tools.umbrae.threadgate#other")]);
+        match validate_record(&gate_at, &g(&[("allow", only_unknown)]))
+            .unwrap()
+            .unwrap()
+        {
+            Record::Threadgate(x) => assert_eq!(x.allow, Some(vec![])),
+            other => panic!("{other:?}"),
+        }
+        // An unknown rule may still not name a hidden record elsewhere.
+        let sneaky_unknown = Value::Array(vec![Value::Map(map(&[
+            ("$type", t("tools.umbrae.threadgate#other")),
+            ("note", t(&elsewhere)),
+        ]))]);
+        assert!(validate_record(&gate_at, &g(&[("allow", sneaky_unknown)])).is_err());
+        // A rule without a type, and malformed list rules, refuse.
+        let untyped = Value::Array(vec![Value::Map(map(&[("list", t(RKEY))]))]);
+        assert!(validate_record(&gate_at, &g(&[("allow", untyped)])).is_err());
         let bad_list = Value::Array(vec![Value::Map(map(&[
             ("$type", t(RULE_LIST)),
             ("list", t(&elsewhere)),
@@ -1575,8 +1621,31 @@ mod tests {
             &g(&[("detachedEmbeddingUris", arr(&[elsewhere.clone()]))])
         )
         .is_err());
+        // An unknown embedding rule disables nothing, and keeps the gate.
         let unknown = Value::Array(vec![rule("tools.umbrae.postgate#other")]);
-        assert!(validate_record(&gate_at, &g(&[("embeddingRules", unknown)])).is_err());
+        match validate_record(&gate_at, &g(&[("embeddingRules", unknown)]))
+            .unwrap()
+            .unwrap()
+        {
+            Record::Postgate(x) => assert!(!x.disable_quotes),
+            other => panic!("{other:?}"),
+        }
+        let both = Value::Array(vec![
+            rule("tools.umbrae.postgate#other"),
+            rule(RULE_DISABLE),
+        ]);
+        match validate_record(&gate_at, &g(&[("embeddingRules", both)]))
+            .unwrap()
+            .unwrap()
+        {
+            Record::Postgate(x) => assert!(x.disable_quotes),
+            other => panic!("{other:?}"),
+        }
+        let sneaky_unknown = Value::Array(vec![Value::Map(map(&[
+            ("$type", t("tools.umbrae.postgate#other")),
+            ("note", t(&elsewhere)),
+        ]))]);
+        assert!(validate_record(&gate_at, &g(&[("embeddingRules", sneaky_unknown)])).is_err());
         let sneaky = Value::Array(vec![Value::Map(map(&[
             ("$type", t(RULE_DISABLE)),
             ("note", t(&elsewhere)),

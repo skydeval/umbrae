@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "Records by URI, for a viewer who passes their owner's rules. Either form names a private account's record: its at:space URI in the private space, or its public at:// alias. A missing record and one the viewer may not see both come back as notFound, except that a record whose author blocks, or is blocked by, the viewer comes back as tools.umbrae.community.defs#blockedPost where that block is the only thing hiding it: the record is held, and the viewer would see it were its own blocks, either way, lifted. Anyone else gets notFound. Served by the private account's serving app (the servingApp of its declaration), with atproto service auth (iss the viewer, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
+      "description": "Records by URI, for a viewer who passes their owner's rules. Either form names a private account's record: its at:space URI in the private space, or its public at:// alias. A missing record and one the viewer may not see both come back as notFound, except that a record whose author blocks, or is blocked by, the viewer comes back as tools.umbrae.community.defs#blockedPost where that block is the only thing hiding it: the record is held, and the viewer would see it were its own blocks, either way, lifted. Anyone else gets notFound. Values have the references the viewer can't follow removed (see #record); a record whose required reference goes (a like of a post the viewer can't see) is notFound. Served by the private account's serving app (the servingApp of its declaration), with atproto service auth (iss the viewer, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to the app.",
       "parameters": {
         "type": "params",
         "required": [
@@ -52,7 +52,7 @@
     },
     "record": {
       "type": "object",
-      "description": "A record. Its value is the stored record, except where the serving method says references the viewer can't follow are removed, as the tools.umbrae.community.* methods always do; the private methods serve it as stored. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost, or #blockedPost by the same rule as getRecords' own items.",
+      "description": "A record. Its value is the stored record with the references the viewer can't follow removed, as every tools.umbrae.private, community and space read method serves it (only-me, served to its authority alone, is served as stored); its cid stays the stored record's. On the private surface an owner's public alias of a held record the viewer can't see is removed like an at:space reference, an alias of anything else stays as stored, and a reference naming the owner's rules or an approval is always removed. A reply is kept while every reference in it can still be followed. The viewer's app or client renders it with its native renderers. Where a record refers to a post the viewer can't see, it shows tools.umbrae.community.defs#unavailablePost, or #blockedPost by the same rule as getRecords' own items.",
       "required": [
         "uri",
         "cid",

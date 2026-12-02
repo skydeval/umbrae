@@ -373,41 +373,9 @@ fn refused_as(r: Result<Synced, String>, name: &str) -> Result<String, String> {
     }
 }
 
-/// The profiles the app holds, by owner.
+/// The profiles the app holds, by owner: the profile space's state, the
+/// record's URI and the profile.
 type Held = BTreeMap<String, (SpaceState, SpaceRecordUri, Profile)>;
-
-/// `registerProfile {key, delegationToken}`: the owner's client fetches a
-/// delegation for its profile space, and the app syncs it with that and
-/// its attestation. `Err` is the error name the app answers.
-fn register_profile(
-    pds: &Pds,
-    dir: &crate::plc::Directory,
-    client: &Client,
-    held: &mut Held,
-    owner: &Account,
-    key: &str,
-) -> Result<String, String> {
-    if key != KEY {
-        return Err("CommunityNotFound".into());
-    }
-    if role(&owner.did).is_none() {
-        return Err("NotAllowed".into());
-    }
-    let space = profile_space(&owner.did).map_err(|e| e.to_string())?;
-    let s = sync(pds, dir, &space, owner, Some(&client.attest(&owner.did)))
-        .map_err(|e| format!("ProfileNotFound ({e})"))?;
-    let uri = space
-        .record(&owner.did, PROFILE, SELF_RKEY)
-        .map_err(|e| e.to_string())?;
-    match record(&space, &s, &uri) {
-        Some(Record::Profile(p)) => {
-            let name = p.display_name.clone().unwrap_or_default();
-            held.insert(owner.did.clone(), (state_of(&space, &s), uri, *p));
-            Ok(name)
-        }
-        _ => Err("ProfileNotFound (no profile)".into()),
-    }
-}
 
 /// The block lists the app holds, by owner.
 type BlockLists = BTreeMap<String, BTreeSet<String>>;
@@ -429,58 +397,23 @@ impl ViewContext for Folded<'_> {
     }
 }
 
-/// `registerBlocks {key, delegationToken}`: the owner's client fetches a
-/// delegation for its block space, and the app syncs it with that and its
-/// attestation. The number of blocks held, or the error name the app
-/// answers; on `BlocksNotFound` the app drops any list it held.
-fn register_blocks(
-    pds: &Pds,
-    dir: &crate::plc::Directory,
-    client: &Client,
-    lists: &mut BlockLists,
-    owner: &Account,
-    key: &str,
-) -> Result<usize, String> {
-    if key != KEY {
-        return Err("CommunityNotFound".into());
-    }
-    if role(&owner.did).is_none() {
-        return Err("NotAllowed".into());
-    }
-    let space = blocks_space(&owner.did).map_err(|e| e.to_string())?;
-    let s = match sync(pds, dir, &space, owner, Some(&client.attest(&owner.did))) {
-        Ok(s) => s,
-        Err(e) => {
-            lists.remove(&owner.did);
-            return Err(format!("BlocksNotFound ({e})"));
-        }
-    };
-    let recs: Vec<(SpaceRecordUri, _)> = s
-        .repos
-        .iter()
-        .flat_map(|(did, rs)| {
-            rs.iter().filter_map(|r| {
-                space
-                    .record(did, &r.collection, &r.rkey)
-                    .ok()
-                    .map(|u| (u, r.value.clone()))
-            })
-        })
-        .collect();
-    let set = hidden_blocks(&space, recs.iter().map(|(u, v)| (u, v)));
-    let n = set.len();
-    lists.insert(owner.did.clone(), set);
-    Ok(n)
-}
-
 /// What the stand-in app holds from `tools.umbrae.space.putDelegations`:
-/// block lists and profile names by owner, and each space it holds a copy
-/// of, with its credential's expiry.
+/// block lists and profiles by owner, and each space it holds a copy of,
+/// with its credential's expiry.
 #[derive(Default)]
 struct Handed {
     lists: BlockLists,
-    profiles: BTreeMap<String, String>,
+    profiles: Held,
     held: BTreeMap<String, i64>,
+}
+
+impl Handed {
+    /// The display name of the profile held for `did`.
+    fn profile_name(&self, did: &str) -> Option<String> {
+        self.profiles
+            .get(did)
+            .map(|(_, _, p)| p.display_name.clone().unwrap_or_default())
+    }
 }
 
 impl Handed {
@@ -607,16 +540,16 @@ fn authorize_handed(
             let set = hidden_blocks(space, recs.iter().map(|(u, v)| (u, v)));
             st.lists.insert(owner, set);
         } else {
-            let name = space
-                .record(&owner, PROFILE, SELF_RKEY)
-                .ok()
-                .and_then(|u| record(space, &s, &u))
-                .and_then(|r| match r {
-                    Record::Profile(p) => p.display_name.clone(),
+            let held = space.record(&owner, PROFILE, SELF_RKEY).ok().and_then(|u| {
+                match record(space, &s, &u) {
+                    Some(Record::Profile(p)) => Some((state_of(space, &s), u, *p)),
                     _ => None,
-                })
-                .unwrap_or_default();
-            st.profiles.insert(owner, name);
+                }
+            });
+            match held {
+                Some(h) => st.profiles.insert(owner, h),
+                None => st.profiles.remove(&owner),
+            };
         }
     }
     st.held.insert(space.to_string(), exp);
@@ -641,11 +574,27 @@ fn withdraw(space: &SpaceRef) -> Entry {
 
 /// The app drops a profile when its owner belongs to none of its
 /// communities.
-fn removed(held: &mut Held, did: &str) {
+fn removed(st: &mut Handed, did: &str) {
     ROLES.lock().unwrap().remove(did);
     if role(did).is_none() {
-        held.remove(did);
+        st.profiles.remove(did);
     }
+}
+
+/// The owner's client mints a fresh delegation for one of its spaces and
+/// hands it to the community app with `putDelegations`: the one entry's
+/// status.
+fn hand_over(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    client: &Client,
+    st: &mut Handed,
+    owner: &Account,
+    space: &SpaceRef,
+) -> Result<DelegationStatus, String> {
+    let token = delegation(pds, &space.to_string(), owner)?;
+    let (r, _) = put_delegations(pds, dir, client, st, owner, &[hand(space, &token)], false);
+    r.first().copied().ok_or_else(|| "no result".into())
 }
 
 pub(crate) fn run(
@@ -1221,7 +1170,7 @@ pub(crate) fn run(
     settle();
 
     // Alice is removed.
-    let mut held = Held::new();
+    let mut held = Handed::default();
     removed(&mut held, &alice.did);
     let n = ncalls();
     let (r, _) = app_authorize(pds, &a_space, Some(&app_client.attest(&alice.did)), true)?;
@@ -1438,7 +1387,8 @@ pub(crate) fn run(
         .ok("putRecord profile")
     };
     put_profile("Dan")?;
-    let refused = register_profile(pds, dir, &app_client, &mut held, &dan, KEY);
+    let refused = hand_over(pds, dir, &app_client, &mut held, &dan, &p_space);
+    let refused_none = !held.profiles.contains_key(&dan.did);
     let up = pds
         .post(
             "com.atproto.space.updateSpace",
@@ -1447,44 +1397,46 @@ pub(crate) fn run(
         )?
         .ok("updateSpace allowedApps")
         .map(|r| r.status);
-    let accepted = register_profile(pds, dir, &app_client, &mut held, &dan, KEY);
-    let sees = |held: &Held, v: &str| {
-        held.get(&dan.did).is_some_and(|(state, uri, p)| {
+    let accepted = hand_over(pds, dir, &app_client, &mut held, &dan, &p_space);
+    let sees = |st: &Handed, v: &str| {
+        st.profiles.get(&dan.did).is_some_and(|(state, uri, p)| {
             can_view_profile(Some(v), uri, p, state, &AppAudiences, &Everyone)
         })
     };
     report.check(
-        "community: a profile space limited by allowedApps refuses the community app until Dan adds its client ID; then registerProfile works",
+        "community: a profile space limited by allowedApps refuses the community app until Dan adds its client ID; then his putDelegations entry is ok and the app holds the profile",
         match (&refused, &up, &accepted) {
-            (Err(e), Ok(_), Ok(name))
-                if e.contains("ProfileNotFound")
-                    && e.contains("AppNotAuthorized")
-                    && name == "Dan"
+            (Ok(DelegationStatus::Refused), Ok(_), Ok(DelegationStatus::Ok))
+                if refused_none
+                    && held.profile_name(&dan.did).as_deref() == Some("Dan")
                     && sees(&held, &bob.did)
                     && !sees(&held, &carol.did) =>
             {
-                Ok("refused, then held; Bob sees it, Carol doesn't".into())
+                Ok("refused, then ok and held; Bob sees it, Carol doesn't".into())
             }
-            other => Err(format!("{other:?}")),
+            other => Err(format!("{other:?}; held none after refusal {refused_none}")),
         },
     );
 
     // Dan is removed: the app drops his profile and won't take it back
     // until he rejoins.
     removed(&mut held, &dan.did);
-    let dropped = !held.contains_key(&dan.did);
+    let dropped = !held.profiles.contains_key(&dan.did);
     put_profile("Dan again")?;
-    let while_out = register_profile(pds, dir, &app_client, &mut held, &dan, KEY);
-    let out_none = !held.contains_key(&dan.did);
+    let while_out = hand_over(pds, dir, &app_client, &mut held, &dan, &p_space);
+    let out_none = !held.profiles.contains_key(&dan.did);
     ROLES.lock().unwrap().insert(dan.did.clone(), Role::Reader);
-    let rejoined = register_profile(pds, dir, &app_client, &mut held, &dan, KEY);
+    let rejoined = hand_over(pds, dir, &app_client, &mut held, &dan, &p_space);
     report.check(
-        "community: after Dan's removal the app holds no copy of his profile; after he rejoins and calls registerProfile, it holds the current one",
+        "community: after Dan's removal the app holds no copy of his profile and his entry is notWanted; after he rejoins and hands it over again, it holds the current one",
         match (&while_out, &rejoined) {
-            (Err(e), Ok(name))
-                if e == "NotAllowed" && dropped && out_none && name == "Dan again" && sees(&held, &bob.did) =>
+            (Ok(DelegationStatus::NotWanted), Ok(DelegationStatus::Ok))
+                if dropped
+                    && out_none
+                    && held.profile_name(&dan.did).as_deref() == Some("Dan again")
+                    && sees(&held, &bob.did) =>
             {
-                Ok(format!("dropped; NotAllowed while out; then {name:?}"))
+                Ok("dropped; notWanted while out; then \"Dan again\"".into())
             }
             other => Err(format!("dropped {dropped} out {out_none} {other:?}")),
         },
@@ -1529,11 +1481,11 @@ pub(crate) fn run(
         },
     );
 
-    // Bob blocks Dan in hidden mode and hands the app his block list with
-    // registerBlocks; Carol, outside, can't. The app folds the list into
+    // Bob blocks Dan in hidden mode and hands the app his block space with
+    // putDelegations; Carol, outside, can't. The app folds the list into
     // its blocks, so Dan stops seeing Bob's reply; once Bob deletes his
-    // block space, registerBlocks answers BlocksNotFound, the app drops
-    // the list, and Dan sees it again.
+    // block space and withdraws it, the app drops the list, and Dan sees
+    // it again.
     let bl_space = blocks_space(&bob.did).map_err(|e| e.to_string())?;
     pds.post(
         "com.atproto.space.createSpace",
@@ -1549,36 +1501,54 @@ pub(crate) fn run(
         &bob.auth(),
     )?
     .ok("putRecord bob's block")?;
-    let mut lists: BlockLists = BTreeMap::new();
+    let mut handed = Handed::default();
     let n = ncalls();
-    let bob_reg = register_blocks(pds, dir, &app_client, &mut lists, &bob, KEY);
+    let bob_reg = hand_over(pds, dir, &app_client, &mut handed, &bob, &bl_space);
     let c = calls_since(n);
-    let carol_reg = register_blocks(pds, dir, &app_client, &mut lists, &carol, KEY);
+    let carol_bl = blocks_space(&carol.did).map_err(|e| e.to_string())?;
+    let (carol_reg, _) = put_delegations(
+        pds,
+        dir,
+        &app_client,
+        &mut handed,
+        &carol,
+        &[hand(&carol_bl, "unused")],
+        false,
+    );
     let b_now = app_state(&b_space, &app_sync(pds, dir, &b_space, &app_client, false)?);
     let dan_sees = |lists: &BlockLists| can_view_record(d, &lr_uri, &b_now, &Folded(lists));
-    let blocked_out = !dan_sees(&lists);
-    let eve_sees = can_view_record(Some(&eve.did), &lr_uri, &b_now, &Folded(&lists));
+    let blocked_out = !dan_sees(&handed.lists);
+    let eve_sees = can_view_record(Some(&eve.did), &lr_uri, &b_now, &Folded(&handed.lists));
     // Referred to, Bob's reply is the block notice for Dan, as a public
     // block's would be, the block counting both ways; Eve sees the post.
     let shown_as = |v: &str, lists: &BlockLists| {
         referenced_post(Some(v), &lr_uri, Some(&b_now), &Folded(lists))
     };
-    let dan_notice = shown_as(&dan.did, &lists);
-    let eve_ref = shown_as(&eve.did, &lists);
-    let both_ways = Folded(&lists).blocked(&dan.did, &bob.did) == Tri::Yes;
+    let dan_notice = shown_as(&dan.did, &handed.lists);
+    let eve_ref = shown_as(&eve.did, &handed.lists);
+    let both_ways = Folded(&handed.lists).blocked(&dan.did, &bob.did) == Tri::Yes;
+    let n_blocks = handed.lists.get(&bob.did).map(|s| s.len());
     pds.post(
         "com.atproto.space.deleteSpace",
         &json!({ "space": bl_space.to_string() }),
         &bob.auth(),
     )?
     .ok("deleteSpace bob's blocks")?;
-    let gone = register_blocks(pds, dir, &app_client, &mut lists, &bob, KEY);
+    let (gone, _) = put_delegations(
+        pds,
+        dir,
+        &app_client,
+        &mut handed,
+        &bob,
+        &[withdraw(&bl_space)],
+        false,
+    );
+    let lists = &handed.lists;
     report.check(
-        "community: registerBlocks: the app syncs Bob's block space with his token and its attestation, asking checkAccess nothing; Dan, hidden-blocked, no longer sees Bob's reply while Eve does, and where it's referred to Dan gets the block notice and Eve the post; Carol, not a member, gets NotAllowed; after Bob deletes the space the app answers BlocksNotFound, drops the list, and Dan sees it again",
-        match (&bob_reg, &carol_reg, &gone) {
-            (Ok(1), Err(c_err), Err(g_err))
-                if c_err == "NotAllowed"
-                    && g_err.starts_with("BlocksNotFound")
+        "community: putDelegations with Bob's block space: the app syncs it with his token and its attestation, asking checkAccess nothing; Dan, hidden-blocked, no longer sees Bob's reply while Eve does, and where it's referred to Dan gets the block notice and Eve the post; Carol, not a member, gets notWanted; after Bob deletes the space and withdraws it, the app drops the list, and Dan sees it again",
+        match (&bob_reg, carol_reg.as_slice(), gone.as_slice()) {
+            (Ok(DelegationStatus::Ok), [DelegationStatus::NotWanted], [DelegationStatus::Withdrawn])
+                if n_blocks == Some(1)
                     && c.is_empty()
                     && blocked_out
                     && eve_sees
@@ -1586,12 +1556,12 @@ pub(crate) fn run(
                     && eve_ref == ReferencedPost::Visible
                     && both_ways
                     && !lists.contains_key(&bob.did)
-                    && dan_sees(&lists)
-                    && shown_as(&dan.did, &lists) == ReferencedPost::Visible =>
+                    && dan_sees(lists)
+                    && shown_as(&dan.did, lists) == ReferencedPost::Visible =>
             {
                 Ok("1 block held, then dropped".into())
             }
-            other => Err(format!("{other:?}; calls {c:?}; blocked out {blocked_out}; eve {eve_sees}; dan notice {dan_notice:?}; eve ref {eve_ref:?}; lists {lists:?}")),
+            other => Err(format!("{other:?}; blocks {n_blocks:?}; calls {c:?}; blocked out {blocked_out}; eve {eve_sees}; dan notice {dan_notice:?}; eve ref {eve_ref:?}; lists {lists:?}")),
         },
     );
 
@@ -1612,6 +1582,68 @@ pub(crate) fn run(
             )),
             Ok((r, _)) => Err(format!("HTTP {}; calls {c:?}", r.status)),
             Err(e) => Err(e),
+        },
+    );
+
+    // The ban in a community: Bob writes, straight to the PDS, a hidden
+    // reply to Carol's public post into his community space. The PDS takes
+    // it; the app's sync drops it, so nothing serves or counts it, and it
+    // notifies nobody. Its twin, a quote of the same post, validates.
+    let public = format!("at://{}/app.bsky.feed.post/3mbaaaaaaacxz", carol.did);
+    let public_ref = json!({ "uri": public, "cid": umbrae_core::cid::Cid::for_drisl(b"carol's public post").to_string() });
+    let banned = write(
+        pds,
+        &b_space,
+        &bob,
+        POST,
+        "3mbaaaaaaacxa",
+        json!({ "$type": POST, "text": "to Carol", "createdAt": CREATED,
+            "reply": { "root": public_ref, "parent": public_ref } }),
+    )?;
+    let twin = write(
+        pds,
+        &b_space,
+        &bob,
+        POST,
+        "3mbaaaaaaacxb",
+        json!({ "$type": POST, "text": "quoting Carol", "createdAt": CREATED,
+            "embed": { "$type": "app.bsky.embed.record", "record": public_ref } }),
+    )?;
+    let ban_sync = app_sync(pds, dir, &b_space, &app_client, false)?;
+    let ban_records = umbrae_records(&b_space, &ban_sync);
+    let verdict_of = |rkey: &str| {
+        b_space.record(&bob.did, POST, rkey).ok().and_then(|u| {
+            ban_records
+                .iter()
+                .find(|(x, _)| *x == u)
+                .map(|(_, v)| v.clone())
+        })
+    };
+    let (dropped, quoted) = (verdict_of("3mbaaaaaaacxa"), verdict_of("3mbaaaaaaacxb"));
+    let banned_targets = b_space
+        .record(&bob.did, POST, "3mbaaaaaaacxa")
+        .ok()
+        .and_then(|u| {
+            ban_sync.repos.get(&bob.did).and_then(|rs| {
+                rs.iter()
+                    .find(|r| r.collection == POST && r.rkey == "3mbaaaaaaacxa")
+                    .map(|r| umbrae::notification::space_notify_targets(&u, &r.value, None))
+            })
+        })
+        .unwrap_or_default();
+    report.check(
+        "the ban in a community: Bob's hidden reply to a public post, written straight to the PDS, is accepted there and dropped at the community app's sync, notifying nobody; its twin quote validates",
+        match (&dropped, &quoted) {
+            (Some(Err(e)), Some(Ok(Some(Record::Post(p)))))
+                if banned.status == 200
+                    && twin.status == 200
+                    && e.contains("can't reply to a public one")
+                    && p.quote.is_some()
+                    && banned_targets.is_empty() =>
+            {
+                Ok("reply dropped; quote kept".into())
+            }
+            other => Err(format!("write HTTP {} / {}; {other:?}", banned.status, twin.status)),
         },
     );
 
@@ -1716,7 +1748,7 @@ fn handoff(
     );
     report.check(
         "handoff: Dan, a reader, hands over his profile, limited by allowedApps to the app's client: ok, synced before the answer",
-        match (rd.as_slice(), st.profiles.get(&dan.did)) {
+        match (rd.as_slice(), st.profile_name(&dan.did)) {
             ([DelegationStatus::Ok], Some(name)) if name == "Dan again" => Ok(format!("{name:?}")),
             other => Err(format!("{other:?}")),
         },

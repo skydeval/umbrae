@@ -119,7 +119,7 @@
             "#blockedPost",
             "#detachedPost"
           ],
-          "description": "Present when the stored record quotes a hidden post."
+          "description": "Present when the stored record quotes a hidden post, or quotes a public post whose postgate disables quoting: then a detachedPost naming the public URI. A quote of any other public post has no quote here; the client hydrates it from the record's embed."
         },
         "replyCount": {
           "type": "integer",
@@ -155,6 +155,11 @@
             "type": "string"
           },
           "description": "The at:space URIs of the community feeds the post shows in for the viewer."
+        },
+        "replyGate": {
+          "type": "ref",
+          "ref": "tools.umbrae.space.defs#replyGate",
+          "description": "Who may reply, as rule kinds: present only on a root post governed by a threadgate with allow, to a viewer who may see it. In a community, follower and list admit nobody and are left out. The gate record itself is still served only to its author."
         }
       }
     },
@@ -172,7 +177,7 @@
         },
         "replyDisabled": {
           "type": "boolean",
-          "description": "The viewer can't reply: a threadgate stops it, the post's root or parent is a blockedPost for the viewer, or the viewer is a reader."
+          "description": "The viewer can't reply: a threadgate stops it, the post's root or parent is a blockedPost for the viewer, or the viewer is a reader. The root's author is always admitted by its own gate."
         },
         "embeddingDisabled": {
           "type": "boolean",
@@ -237,7 +242,7 @@
     },
     "detachedPost": {
       "type": "object",
-      "description": "A quote of a post the viewer may see, detached by that post's postgate.",
+      "description": "A quote detached by the quoted post's author: of a hidden post the viewer may see, by that post's postgate; or, in the space family, of a public post whose app.bsky.feed.postgate disables quoting (or whose postgate the app doesn't know yet). The quoting post itself still shows.",
       "required": [
         "uri",
         "detached"
@@ -245,7 +250,7 @@
       "properties": {
         "uri": {
           "type": "string",
-          "description": "The quoted post's at:space URI."
+          "description": "The quoted post's URI: its at:space URI, or its at:// URI for a public post."
         },
         "detached": {
           "type": "boolean",

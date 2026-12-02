@@ -1,0 +1,41 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.getBlob",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A blob that a record the viewer may see, in a group, followers, only-me or everyone space this app serves the caller, refers to. The client checks the bytes against the CID. Served and authenticated as tools.umbrae.space.getTimeline.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "actor",
+          "cid"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "The account holding the blob."
+          },
+          "cid": {
+            "type": "string",
+            "format": "cid"
+          }
+        }
+      },
+      "output": {
+        "encoding": "*/*"
+      },
+      "errors": [
+        {
+          "name": "BlobNotFound",
+          "description": "No record the viewer may see refers to it, or the app can't fetch it."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

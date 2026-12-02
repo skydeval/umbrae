@@ -121,6 +121,7 @@ The followers space stays for the hidden profile's `#followersAudience` and the 
 - **Shown** only to viewers who pass the rules, and only while the actor passes too (`interaction_counts`). The PDS keeps listing an actor who lost access as a writer, and the app's credential still reads their repo, so the app filters. The owner may also call `removeWriter`.
 - **Replies from outside the boundary:** a public reply naming a private post, in either form, can't be prevented. The app shows it only alongside the post, to allowed viewers; to everyone else its parent is a placeholder.
 - **Old public interactions,** made before the move, stay in the actors' public repos. The app resolves them through the alias.
+- **Replies to public posts:** the owner's own replies to public posts, new or moved, go into its private space, and are the only Umbrae replies under public posts; in every `tools.umbrae.space` space a reply to a public post is refused. Gates on the private surface stay the client's.
 - **Notifications** about in-boundary interactions come from the owner's app (see [Notifications](#notifications)).
 
 ## Addresses
@@ -200,8 +201,18 @@ Called at the serving app with `atproto-proxy` and service auth (`iss` the viewe
 | `tools.umbrae.private.getRecords` | `uris` (either form, up to 25) | the records, `#blockedPost` where only a block hides one, or `notFound` for each one missing or not allowed |
 | `tools.umbrae.private.listInteractions` | `subject`, `collection?`, `limit?` (1 to 100, default 50), `cursor?` | replies, likes, reposts and quotes of one record, in-boundary and public; the block notices for replies and quotes in `blocked` |
 | `tools.umbrae.private.getBlob` | `actor`, `cid` | a blob that a record the viewer may see refers to |
+| `tools.umbrae.private.getPostThread` | `uri` (either form), `depth?` (0 to 10, default 6), `parentHeight?` (0 to 100, default 80) | `{thread: #threadNode}`: a thread around a post held here |
 
-Records come as stored, as `{uri, cid, author, value}`, for the viewer's own app or client to render. The surface serves the five native collections only. Rules and approvals go to the owner alone, through its own reads, and `getRecords` answers `notFound` for them.
+Records come with references the viewer can't follow removed (`redact_private_value`), as `{uri, cid, author, value}`, for the viewer's own app or client to render:
+- an owner's alias (an `at://` URI under the owner's DID in one of the five native collections) of a held record the viewer can't see is removed; one of a visible record, or of nothing held, stays as the stored string;
+- a URI naming the owner's rules or an approval, in either form, is always removed;
+- other public `at://` references stay;
+- an `at:space` reference stays when it names a held record the viewer may see, or the owner's record no longer held (deleted, or moved back out), so an in-boundary reply keeps its `reply` after the owner goes public; otherwise it goes;
+- a `reply` stays while every reference in it stays; a record whose required reference goes (a like of a post the viewer can't see) is left out, and is `notFound` in `getRecords`.
+
+`getPostThread` is plain thread assembly. The anchor is a `#threadPost {record, sortAt}`, or `#blockedPost` alone where only a block hides it; anything else, a public record not held here included, is `RecordNotFound`. Parents follow each stored `reply.parent`: a held parent the viewer can't see is a placeholder and the chain continues above it while the app holds the parents; a public parent is a `#publicPost {uri}` that ends the chain, which the client continues with `app.bsky.feed.getPostThread`; a deleted parent is a placeholder, its replies kept and the chain stopping there, as in atproto. Replies go `depth` levels, oldest first, at most 50 a node, with `moreReplies`; in-boundary replies are decided by `private_read`, and public replies naming the node, in either form, are `#publicPost` nodes, holding the owner's own answers to them (`is_reply_to`). The app applies no gates: the client applies the threadgates and postgates it reads with `getRecords`. A later minor release gates the whole private surface at once.
+
+The surface serves the five native collections only. The surface serves the five native collections only. Rules and approvals go to the owner alone, through its own reads, and `getRecords` answers `notFound` for them.
 
 Every method here, and every other `tools.umbrae.private.*` method the app serves, follows [App methods](clients-and-apps.md#app-methods): it may answer `NotAdmitted` to an account the app doesn't serve at all, and a `limit` out of range is `InvalidRequest`.
 
@@ -251,7 +262,7 @@ No gate rule is added: the client renders gates from the records, as elsewhere o
 - So a moved or backdated record sits at its `createdAt`, and a future-dated one at its first sighting. A `createdAt` that doesn't parse gives `firstSeen`. A repost sorts by its own `createdAt`.
 - `sortAt` is output with `datetime_ms`, to the millisecond. Items are ordered by `(sortAt, uri)`, descending.
 
-**The cursor is only a position:** the last returned item's `(sortAt, uri)`, present exactly when the page is full. Everything is checked again, live, on every page. A malformed cursor is `InvalidRequest`.
+**The cursor is only a position,** by the shared rule of [App methods](clients-and-apps.md#app-methods): a full page carries the last returned item's `(sortAt, uri)`; a short page carries a sealed cursor only when the app stopped at its own work bound. Everything is checked again, live, on every page. A malformed cursor is `InvalidRequest`.
 
 **Several apps:** each serves only its own spaces. A client calls each serving app it knows of and merges them with the public timeline by `sortAt`, which for a public item is the earlier of its `createdAt` and `indexedAt`.
 
@@ -259,15 +270,9 @@ Moderators get the ordinary answers here: these aren't moderation paths.
 
 ### Notifications
 
-In-boundary activity never reaches a public AppView, so the serving app reports it, mirroring `app.bsky.notification`. The methods are called and authenticated like the read surface:
+In-boundary activity never reaches a public AppView, so the serving app reports it, mirroring `app.bsky.notification`, through the one notifications surface every app serves, `tools.umbrae.notification.*` (`listNotifications`, `getUnreadCount`, `updateSeen`; see [Clients and apps](clients-and-apps.md#notifications)). Its private items follow the rules below. `tools.umbrae.private.listNotifications`, `getUnreadCount` and `updateSeen` were removed in 0.11.0.
 
-| Method | Params | Returns |
-|---|---|---|
-| `tools.umbrae.private.listNotifications` | `limit?` (1 to 100, default 50), `cursor?`, `reasons?` | `{notifications: [#notification], cursor?, seenAt?}`, newest first |
-| `tools.umbrae.private.getUnreadCount` | none | `{count}` |
-| `tools.umbrae.private.updateSeen` | `seenAt` (datetime) | `{}` |
-
-`#notification` is `{uri?, cid?, author {did}, reason, reasonSubject?, record?, isRead, indexedAt}`. `uri`, `cid` and `record` (raw) are present only for the record-based reasons.
+`#notification` is `{uri?, cid?, author?: {did}, reason, reasonSubject?, record?, community?, isRead, indexedAt}`. `uri`, `cid` and `record` are present only for the record-based reasons; `record` has the references the recipient can't follow removed, as on the read surface.
 
 **Who gets each reason** (`notify_targets(uri, value)`). Notifications come only from posts, likes and reposts held in a private space this app serves:
 
@@ -304,9 +309,9 @@ So **a mention notifies only accounts the space's owner admits**, and nothing re
 - The app keeps one `seenAt` per caller. `updateSeen` refuses a value that isn't a datetime. It never moves the stored value back or past the app's clock (`advance_seen`).
 - **Read or not is the app's own clock** (`is_read`). A notification is unread when no `seenAt` is stored, or when the app first saw it after `seenAt` and its `createdAt` is less than an hour (`NOTIFY_READ_GRACE_MS`) before `seenAt`. A follow reason is unread when its time is after `seenAt`. So a record that syncs late stays unread, and a moved history comes in read.
 - A notification can be unread while its `indexedAt` is before `seenAt`, so clients use `isRead`.
-- `getUnreadCount` counts what `listNotifications` would give that is unread.
+- `getUnreadCount` counts what `listNotifications` would give that is unread, stopping at 1000 and at the app's own work bound (`count_unread`); `lowerBound` says when the count may be higher.
 
-**Order:** `indexedAt` is `sort_at(createdAt, firstSeen)` for a record, as the timeline's `sortAt`, and the row's time for a follow reason. Items are ordered by `(indexedAt, key)`, descending, where the key is the record URI, or the follow reason with the author. The cursor is only a position, present exactly on a full page. `reasons` filters, and an unknown reason matches nothing.
+**Order:** `indexedAt` is `sort_at(createdAt, firstSeen)` for a record, as the timeline's `sortAt`, and the row's time for a follow reason. Items are ordered by `(indexedAt, key)`, descending, where the key is the record URI, or the follow reason with the author. The cursor follows the shared paging rule. `reasons` filters, and an unknown reason matches nothing.
 
 **Clients:**
 - **Which apps to poll:**
@@ -318,7 +323,7 @@ So **a mention notifies only accounts the space's owner admits**, and nothing re
 - **Its own filters:** it applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. An app that holds the caller's mute subscriptions may apply them as well, in `listNotifications` and `getUnreadCount` alike. Otherwise `getUnreadCount` still counts muted items, so a client wanting an exact badge counts from the list.
 - **Gates:** they're the client's, as on the rest of the read surface. A reply or quote the gates refuse still notifies.
 
-**New posts:** these methods carry no new-post notifications. The account's choice (`tools.umbrae.notificationPrefs`, see [New-post notifications](hidden-posts.md#new-post-notifications)) lives in its only-me, read only by its own serving app, and covers groups, followers spaces and communities, not private spaces.
+**New posts:** private spaces give no new-post notifications. The account's choice (`tools.umbrae.notificationPrefs`, see [New-post notifications](hidden-posts.md#new-post-notifications)) covers groups, followers spaces and communities, not private spaces.
 
 ## Public face
 
@@ -355,6 +360,9 @@ The private space isn't a `tools.umbrae.space`, so the rules for spaces in gener
   - Editing a record keeps its first sighting.
   - An app the client doesn't poll is missed. Admission by `#list`, or an approval nobody asked for, can't be discovered.
   - Bluesky's `like-via-repost` and `repost-via-repost` aren't mirrored.
+  - A private `reply` notifies the author of the root the record claims.
+- Another account's reply naming the owner's alias of a public post that isn't in the space is served to admitted viewers.
+- No app enforces a gate on any private method, `getPostThread` included: the client does. A later minor release gates the whole private surface at once.
 
 ## Scopes
 

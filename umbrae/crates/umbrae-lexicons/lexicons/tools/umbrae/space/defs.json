@@ -1,0 +1,240 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.defs",
+  "defs": {
+    "postView": {
+      "type": "object",
+      "description": "A tools.umbrae.post in a group, followers, only-me or everyone space, as the viewer may see it, from an app serving that space. Authors are DIDs; clients hydrate handles and names themselves. Counts are the space's: a like or repost counts while both it and its subject are visible, a reply while visible and not refused by a gate (replies a threadgate's hiddenReplies names still count). They aren't adjusted for the viewer's own blocks or mutes. A served post never replies to a public one.",
+      "required": [
+        "record",
+        "sortAt",
+        "space",
+        "replyCount",
+        "likeCount",
+        "repostCount",
+        "quoteCount"
+      ],
+      "properties": {
+        "record": {
+          "type": "ref",
+          "ref": "tools.umbrae.private.getRecords#record",
+          "description": "The post. Its value is the stored record with every reference the viewer can't follow removed (in only-me, served to its authority alone, the stored record as it is); its cid stays the stored record's."
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "The earlier of the record's createdAt and the app's first sighting of it, in UTC, to the millisecond."
+        },
+        "space": {
+          "type": "string",
+          "description": "The post's space: at:space/{did}/tools.umbrae.space/{skey}."
+        },
+        "reply": {
+          "type": "ref",
+          "ref": "tools.umbrae.community.defs#replyContext",
+          "description": "Present when the stored record is a reply."
+        },
+        "quote": {
+          "type": "union",
+          "refs": [
+            "tools.umbrae.community.defs#embeddedPost",
+            "tools.umbrae.community.defs#unavailablePost",
+            "tools.umbrae.community.defs#blockedPost",
+            "tools.umbrae.community.defs#detachedPost"
+          ],
+          "description": "Present when the stored record quotes a hidden post, or quotes a public post whose postgate disables quoting: then a detachedPost naming the public URI. A quote of any other public post has no quote here; the client hydrates it from the record's embed."
+        },
+        "replyCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "likeCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "repostCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quoteCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "viewer": {
+          "type": "ref",
+          "ref": "#postViewerState"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "com.atproto.label.defs#label"
+          },
+          "description": "Labels the viewer may see by audience, each with its src, without any trust filter: every in-space label from the space's label writers, and labels from the labeler spaces the app itself reads. The client keeps those from its accepted labelers and from the labelers the app names as applied for everyone, drops the rest, and merges the labeler spaces it reads itself. The authority's !takedown isn't served as a label: a taken-down record isn't served."
+        },
+        "replyGate": {
+          "type": "ref",
+          "ref": "#replyGate",
+          "description": "Present only on a root post governed by a threadgate with allow, to a viewer who may see it."
+        }
+      }
+    },
+    "postViewerState": {
+      "type": "object",
+      "description": "The viewer's own relation to a post.",
+      "properties": {
+        "like": {
+          "type": "string",
+          "description": "The at:space URI of the viewer's like of the post, in the post's space."
+        },
+        "repost": {
+          "type": "string",
+          "description": "The at:space URI of the viewer's repost of the post, in the post's space."
+        },
+        "replyDisabled": {
+          "type": "boolean",
+          "description": "The viewer can't reply: it can't write in the space (a member without write, or an everyone-space account the managing app doesn't admit for write), the root's threadgate doesn't admit it, or the post's root or parent is a blockedPost for it. The root's author is always admitted by its own gate. Computed from exactly the inputs the app enforces gates with."
+        },
+        "embeddingDisabled": {
+          "type": "boolean",
+          "description": "A postgate stops the viewer quoting the post."
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "description": "A list entry: a post, or a repost of one. For a repost, post is the subject and sortAt the repost's own.",
+      "required": [
+        "post",
+        "sortAt"
+      ],
+      "properties": {
+        "post": {
+          "type": "ref",
+          "ref": "#postView"
+        },
+        "reason": {
+          "type": "ref",
+          "ref": "tools.umbrae.community.defs#reasonRepost"
+        },
+        "sortAt": {
+          "type": "string",
+          "format": "datetime"
+        }
+      }
+    },
+    "threadNode": {
+      "type": "object",
+      "description": "One node of a thread. A placeholder keeps its place in the chain: unavailablePost stays an empty object, and the node around it carries the links.",
+      "required": [
+        "post"
+      ],
+      "properties": {
+        "post": {
+          "type": "union",
+          "refs": [
+            "#postView",
+            "tools.umbrae.community.defs#unavailablePost",
+            "tools.umbrae.community.defs#blockedPost"
+          ]
+        },
+        "parent": {
+          "type": "ref",
+          "ref": "#threadNode"
+        },
+        "replies": {
+          "type": "array",
+          "items": {
+            "type": "ref",
+            "ref": "#threadNode"
+          },
+          "description": "Direct replies, oldest first, at most 50."
+        },
+        "moreReplies": {
+          "type": "boolean",
+          "description": "The node has more direct replies than replies holds, or the app stopped under it at its own work bound. Page them with tools.umbrae.space.listInteractions."
+        }
+      }
+    },
+    "spaceView": {
+      "type": "object",
+      "description": "A space this app serves the caller. There's no member list: members read it from the space.",
+      "required": [
+        "space",
+        "kind",
+        "authority",
+        "viewer"
+      ],
+      "properties": {
+        "space": {
+          "type": "string",
+          "description": "The space: at:space/{did}/tools.umbrae.space/{skey}."
+        },
+        "kind": {
+          "type": "string",
+          "knownValues": [
+            "group",
+            "followers",
+            "onlyMe",
+            "everyone"
+          ]
+        },
+        "authority": {
+          "type": "string",
+          "format": "did"
+        },
+        "name": {
+          "type": "string",
+          "description": "A group's name, from its tools.umbrae.group record, where the caller may see that record."
+        },
+        "description": {
+          "type": "string",
+          "description": "A group's description, from its tools.umbrae.group record, where the caller may see that record."
+        },
+        "viewer": {
+          "type": "ref",
+          "ref": "#spaceViewerState"
+        }
+      }
+    },
+    "spaceViewerState": {
+      "type": "object",
+      "description": "The caller's own relation to a space.",
+      "required": [
+        "authority",
+        "write"
+      ],
+      "properties": {
+        "authority": {
+          "type": "boolean",
+          "description": "The caller is the space's authority."
+        },
+        "write": {
+          "type": "boolean",
+          "description": "The caller may write in the space."
+        }
+      }
+    },
+    "replyGate": {
+      "type": "object",
+      "description": "Who may reply to a post, as rule kinds only: never a list's key or URI, the gate's URI or CID, its hiddenReplies, or who passes. The kinds come from the threadgate's allow, deduplicated in order of first appearance, minus the kinds that admit nobody in the post's space type (follower and list in a community). Empty means nobody but the post's author, who is always admitted by its own gate.",
+      "required": [
+        "allow"
+      ],
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "knownValues": [
+              "mention",
+              "following",
+              "follower",
+              "list"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

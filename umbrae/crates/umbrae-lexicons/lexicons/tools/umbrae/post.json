@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "record",
-      "description": "A hidden post. Written only into a tools.umbrae.space space, never into a public repo. Same fields as app.bsky.feed.post. A reply to a hidden post lives in that post's space; a quote may name a public record or a hidden post in the quoting post's own space. In a community, each author writes in their own community space, so a reply or quote lives in the replier's space and may name a post in any space of the same type and key.",
+      "description": "A hidden post. Written only into a tools.umbrae.space space, never into a public repo. Same fields as app.bsky.feed.post. A reply to a hidden post lives in that post's space. A reply's parent and root are hidden posts; a reply to a public post isn't allowed (quote it instead). A quote may name a public record or a hidden post in the quoting post's own space. In a community, each author writes in their own community space, so a reply or quote lives in the replier's space and may name a post in any space of the same type and key.",
       "key": "tid",
       "record": {
         "type": "object",
@@ -83,7 +83,7 @@
     },
     "replyRef": {
       "type": "object",
-      "description": "A hidden parent or root must be in the same space as the reply, or, in a community space, in any space of the same type and key. A public parent needs a public root.",
+      "description": "Parent and root are hidden posts in the reply's own space (in a community, any space of the same type and key). A public parent or root is refused.",
       "required": [
         "root",
         "parent"

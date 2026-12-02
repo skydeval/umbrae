@@ -1,0 +1,55 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.getRecords",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Records in group, followers, only-me and everyone spaces by URI, for links, bookmarks, list subscriptions and feed-generator skeletons. One item per URI, in order: a postView for a post; a record for anything listRecords or listInteractions serves; a blockedPost where a block between the viewer and the author is the only thing hiding a post; notFound, the URI echoed, for everything else, including a URI in a space this app doesn't serve the caller and a string that isn't a strict at:space URI. Never a placeholder: the caller already holds the URI. Each URI is decided on its own. Served and authenticated as tools.umbrae.space.getTimeline: a client asks its serving app, or for an everyone post, the space's managing app.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "uris"
+        ],
+        "properties": {
+          "uris": {
+            "type": "array",
+            "maxLength": 25,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "records"
+          ],
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "union",
+                "refs": [
+                  "tools.umbrae.space.defs#postView",
+                  "tools.umbrae.private.getRecords#record",
+                  "tools.umbrae.private.getRecords#notFound",
+                  "tools.umbrae.community.defs#blockedPost"
+                ]
+              },
+              "description": "One per URI asked for, in order."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

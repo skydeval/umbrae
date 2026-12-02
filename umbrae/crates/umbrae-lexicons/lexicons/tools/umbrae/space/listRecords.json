@@ -1,0 +1,75 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.listRecords",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "A space's records in one collection, by its current writers, newest first by sortAt, then uri: feed generators (tools.umbrae.feedGenerator), lists and their items (tools.umbrae.list, tools.umbrae.listitem), starter packs (tools.umbrae.starterpack), verifications (app.bsky.graph.verification) and list opt-outs (tools.umbrae.listOptOut). In only-me, also the owner's own bookmarks, hidden follows, exemptions, list subscriptions and notification choices. Not for posts, likes and reposts, gates or label records: those, or a collection the app doesn't serve, give an empty list. Values have the references the viewer can't follow removed, and a record whose required reference goes is left out; in only-me, served to its authority alone, values are the authority's own records, unredacted. Served and authenticated as tools.umbrae.space.getTimeline.",
+      "parameters": {
+        "type": "params",
+        "required": [
+          "space",
+          "collection"
+        ],
+        "properties": {
+          "space": {
+            "type": "string",
+            "description": "The space: at:space/{did}/tools.umbrae.space/{skey}."
+          },
+          "collection": {
+            "type": "string",
+            "format": "nsid"
+          },
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "Only this writer's records. A filter only narrows."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "records"
+          ],
+          "properties": {
+            "records": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.private.getRecords#record"
+              }
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "SpaceNotFound",
+          "description": "The space is missing, or not one this app serves the caller: the two look the same."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

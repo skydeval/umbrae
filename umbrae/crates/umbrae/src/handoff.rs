@@ -2,9 +2,8 @@
 //!
 //! A client hands an app delegation tokens for the spaces the app reads on
 //! its behalf, at any app that does: a serving app, a private account's app,
-//! a community app. It replaces `tools.umbrae.community.registerProfile` and
-//! `registerBlocks`, which are deprecated and served as thin wrappers over
-//! one entry until Umbrae's next minor release.
+//! a community app. It replaced `tools.umbrae.community.registerProfile` and
+//! `registerBlocks`, removed in 0.11.0.
 //!
 //! Per entry, the app:
 //! 1. checks it ([`check_entry`]): the entry ([`DelegationStatus::Invalid`]),

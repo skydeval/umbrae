@@ -4,7 +4,7 @@
   "defs": {
     "main": {
       "type": "query",
-      "description": "A hidden feed generator's skeleton, as app.bsky.feed.getFeedSkeleton for public feeds. Served by the generator's service, with atproto service auth (iss the viewer, aud the service, lxm this method); clients call through their PDS with atproto-proxy set to the generator's service. The service answers only if the viewer may see the generator record, and lists only posts the viewer may see: hidden posts of the same audience, or public posts. It honors each author's public app.bsky.actor.contentVisibilityDeclaration. Ranking is the service's own. Clients hydrate the posts by URI: community posts with tools.umbrae.community.getRecords at the community's app, others through their serving app.",
+      "description": "A hidden feed generator's skeleton, as app.bsky.feed.getFeedSkeleton for public feeds. Served by the generator's service, with atproto service auth (iss the viewer, aud the service, lxm this method); clients call through their PDS with atproto-proxy set to the generator's service. The service answers only if the viewer may see the generator record, and lists only posts the viewer may see: hidden posts of the same audience, or public posts. It honors each author's public app.bsky.actor.contentVisibilityDeclaration. Ranking is the service's own. Clients hydrate the posts by URI: group and followers posts with tools.umbrae.space.getRecords at their serving app, everyone posts with tools.umbrae.space.getRecords at the space's managingApp, and community posts with tools.umbrae.community.getRecords at the community's app.",
       "parameters": {
         "type": "params",
         "required": [

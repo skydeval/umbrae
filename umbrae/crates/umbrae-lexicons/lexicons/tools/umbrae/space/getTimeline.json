@@ -1,0 +1,68 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.getTimeline",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "Posts (replies included) and reposts in the group, followers, only-me and everyone spaces this app serves the caller, by each space's current writers, newest first by sortAt, then uri. With space, that space only; without it, every group and followers space this app serves the caller, merged, each item's post.space saying which (only-me and everyone spaces come only by space). With actor, only that writer's posts and reposts. A repost shows only when the viewer may see it and its subject; reposts of an unavailable post are left out. An app serves a group or followers space only while it holds a fresh copy (an unexpired credential, and a last sync that succeeded), and only to its authority and the current members with read in that copy's published member list; only-me to its authority alone; an everyone space only at its managing app, to the accounts it admits for read now. The app applies every block it knows, for the two parties of each block only, and enforces gates; the client applies the viewer's mutes, its own hidden blocks the app doesn't hold and its mod-list subscriptions. Served at the caller's serving app, or any app it handed the space to, or, for an everyone space, at the managingApp of the space's published policy, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to that app's ref. Rules are checked live on every call and page; a moderator gets the answer its membership gives.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "space": {
+            "type": "string",
+            "description": "One space: at:space/{did}/tools.umbrae.space/{skey}."
+          },
+          "actor": {
+            "type": "string",
+            "format": "did",
+            "description": "Only this writer's posts and reposts. A filter only narrows: a non-member gives an empty list."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "items"
+          ],
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.space.defs#item"
+              },
+              "description": "Ordered by sortAt, then uri, both descending."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "SpaceNotFound",
+          "description": "The named space is missing, or not one this app serves the caller: the two look the same."
+        },
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

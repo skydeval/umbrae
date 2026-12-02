@@ -1,0 +1,142 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.notification.listNotifications",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The caller's Umbrae notifications at this app, newest first, as app.bsky.notification.listNotifications gives them for public records: from every space the app serves (private spaces, the community spaces it manages, and the group, followers, only-me and everyone spaces it serves the caller). Record-based reasons come from posts, likes and reposts; each shows only while the read its family serves would show the record to the recipient now, its author is active, it isn't taken down, and the subject is shown to the recipient. In community and Umbrae spaces gates apply, so a reply a gate refuses, or one hiddenReplies names, notifies nobody, and a quote its subject's postgate disables or detaches gives no quote; in a private space gates are the client's. The membership reasons go to the accounts the table of reasons names, while they still hold. A notification is never a block notice: a block shows only as absence. The client applies the viewer's mutes, its own hidden blocks the app doesn't hold, and its mod-list subscriptions. Served by every app serving Umbrae spaces, at the service ref the client already holds for it, with atproto service auth (iss the caller, aud the app, lxm this method); clients call through their PDS with atproto-proxy set to that ref, poll every app they know, and merge by indexedAt. An app with no Umbrae notifications for the caller answers an empty list. Rules are checked live on every call and page.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          },
+          "reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these reasons. Absent means all; an unknown reason matches nothing."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "notifications"
+          ],
+          "properties": {
+            "notifications": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "#notification"
+              },
+              "description": "Ordered by indexedAt, then by key, both descending. The key is the record's uri, or for a row, its reason, community and account."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            },
+            "seenAt": {
+              "type": "string",
+              "format": "datetime",
+              "description": "The caller's stored seenAt at this app (tools.umbrae.notification.updateSeen), absent when none is stored."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    },
+    "notification": {
+      "type": "object",
+      "required": [
+        "reason",
+        "isRead",
+        "indexedAt"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "description": "The notifying record's at:space URI. Present only for the record-based reasons: like, repost, reply, quote, mention and subscribed-post."
+        },
+        "cid": {
+          "type": "string",
+          "format": "cid",
+          "description": "Present only with uri."
+        },
+        "author": {
+          "type": "ref",
+          "ref": "#author",
+          "description": "The record's author. For follow-request and join-request, the requester; for follow-approved, the owner. Absent for invite and join-approved, which never name a moderator."
+        },
+        "reason": {
+          "type": "string",
+          "knownValues": [
+            "like",
+            "repost",
+            "reply",
+            "quote",
+            "mention",
+            "subscribed-post",
+            "follow-request",
+            "follow-approved",
+            "join-request",
+            "invite",
+            "join-approved"
+          ],
+          "description": "One per record and recipient: reply over quote over mention over subscribed-post. Nobody is notified of its own record. reply goes to the parent's author, and to the root's author if someone else: in community and Umbrae spaces the root the app derives, in a private space the root the record claims. quote, in a private space, comes from a quote of any app.bsky.feed.post; elsewhere from a quote of a hidden post or of a public app.bsky.feed.post. subscribed-post comes from a top-level post by someone else in a space the caller's new-post level covers (tools.umbrae.notification.putPreferences). follow-request goes to a private account's owner for a pending request, follow-approved to the follower while it follows. join-request goes to each current moderator of a community for a pending request, while listMembers lists it; invite to the invited account for a pending invitation, while the invitee is admitted; join-approved to the account whose request the app accepted, while it's still a member. A membership row is one per community, account and reason, and a new one replaces it."
+        },
+        "reasonSubject": {
+          "type": "string",
+          "description": "The recipient's own record acted on: for reply, the parent or the root; for like and repost, the subject; for quote, the quoted post. In a private space, the subject the record names, where it lives now (the at:space form for a record held in the space, the public form for the owner's record that has left it); in community and Umbrae spaces never a root a record merely claims. Absent for mention, subscribed-post and the row reasons."
+        },
+        "record": {
+          "type": "unknown",
+          "description": "The notifying record's value, with every reference the recipient can't follow removed. Present only with uri."
+        },
+        "community": {
+          "type": "ref",
+          "ref": "tools.umbrae.community.defs#communityRef",
+          "description": "The community, for a community record and for every membership reason."
+        },
+        "isRead": {
+          "type": "boolean",
+          "description": "Decided by the app's own clock. A record is unread when no seenAt is stored, or when the app first saw it after seenAt and its createdAt is no more than an hour before seenAt; a row is unread when its time is after seenAt. A notification can be unread while indexedAt is before seenAt."
+        },
+        "indexedAt": {
+          "type": "string",
+          "format": "datetime",
+          "description": "For a record, the earlier of its createdAt and the app's first sighting of it, in UTC, to the millisecond; for a follow or membership row, its time at the app's clock."
+        }
+      }
+    },
+    "author": {
+      "type": "object",
+      "required": [
+        "did"
+      ],
+      "properties": {
+        "did": {
+          "type": "string",
+          "format": "did"
+        }
+      }
+    }
+  }
+}

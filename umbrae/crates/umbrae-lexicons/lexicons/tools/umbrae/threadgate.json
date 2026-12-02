@@ -31,7 +31,7 @@
                 "#listRule"
               ]
             },
-            "description": "Absent: anyone who can see the post may reply. Empty: nobody."
+            "description": "Absent: anyone who can see the post may reply. Empty: nobody but the post's author."
           },
           "hiddenReplies": {
             "type": "array",

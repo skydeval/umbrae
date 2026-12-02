@@ -35,7 +35,7 @@ Each person writes into **their own repo** in the space. A member's reply, like 
 | Record | Goes into |
 |---|---|
 | a reply to a hidden post | the parent's space (`reply_space`) |
-| a hidden reply to a public post | whichever space the author picks |
+| a reply to a public post | not in an Umbrae space: quote it into the space instead (a private account's own replies go into its private space) |
 | a like | the liked post's space (`like_space`) |
 | a repost | the reposted post's space (`repost_space`) |
 | a quote of a hidden post | the quoted post's space (`quote_space`) |
@@ -54,8 +54,9 @@ The placement helpers take the actor. **In a community**, everyone writes only i
 `validate_record(uri, value)` applies the lexicon's constraints plus these rules. A record that fails is dropped. In a community space, "its own space" below means any space of the same type and key, so a record may name posts in other members' spaces for the same community, never another community's.
 
 - **Replies:**
-  - a hidden reply parent or root must be in the reply's own space;
-  - a public parent needs a public root.
+  - a reply's parent and root are hidden posts in its own space;
+  - a reply naming a public parent or root is refused, and isn't served. A record of that shape written before 0.11.0 stops being served too; a client may offer to rewrite it as a quote.
+- **Gates:** a `tools.umbrae.threadgate` or `tools.umbrae.postgate` with a rule type the reader doesn't know stays valid. The unknown rule admits nobody (in a postgate, disables nothing), so the gate fails closed.
 - **Likes and reposts:**
   - the subject is a `tools.umbrae.post` in the record's own space;
   - `via` (the repost the like or repost came through, as upstream) is a strong ref to a public record or to a `tools.umbrae.repost` in the record's own space;
@@ -124,10 +125,12 @@ A missing record means `off` too (`NewPosts::from_prefs`). `NewPosts::covers` sa
 - **Changes keep history:** widening adds the new spaces from then on; narrowing or `off` stops new notifications and leaves the earlier ones; a rewrite at the same level changes nothing. A deleted record is `off` from the app's sighting of the deletion.
 - **Clients** set `createdAt` to now on the first write, and `updatedAt` to now on every later one.
 
-**Delivery** is the serving app's own notification surface for hidden content. Where it mirrors `app.bsky.notification`, the reason is Bluesky's `subscribed-post`. `tools.umbrae.private.listNotifications` is unchanged: private spaces aren't covered.
+**Who learns the level:** the record is read by the owner and its serving app. Any other app learns it only when the owner's client sends it with `tools.umbrae.notification.putPreferences {newPosts}`: at its serving apps, the community apps it polls, and any app that serves it a group or followers space. The client reads the record fresh before every send. The app keeps each level from its receipt until it expires (`callAgainBy`, never less than 7 days ahead); a level not sent again reads as `off`, with no backfill. Where the app holds the owner's only-me, the record governs; when it drops that copy, the levels sent take over (`PrefsHistory::set_source`, `Receipts`).
+
+**Delivery** is `tools.umbrae.notification.*` at each app, with the reason `subscribed-post`.
 
 **Known limits:**
-- **Communities:** only a community's app reads its spaces, and only-me goes only to the account's serving app. So `all` reaches the communities the serving app itself manages; another community's app never learns the choice.
+- **Communities:** only a community's app reads its spaces, and only-me goes only to the account's serving app. So `all` reaches the communities the serving app itself manages, and those whose apps the client sends the level to with `putPreferences`; a community app the client doesn't send it to never learns the choice.
 - **Groups the app can't read,** such as one whose `allowedApps` leaves it out, give nothing.
 - **A deletion** carries no time, so posts between it and the app's next sync still notify under the old level.
 - **A lost history** starts again from the record as it stands, from when the app lost it.
@@ -157,7 +160,7 @@ The native `app.bsky.graph.verification` `{subject, handle, displayName, created
 - The viewer's client calls it through its PDS, with `atproto-proxy` set to `service` and service auth (`iss` the viewer, `aud` the service, `lxm` the method).
 - `feed` is the generator record's `at:space` URI. The service answers only if the viewer may see that record; otherwise `UnknownFeed`, the same as for a feed that doesn't exist.
 - It lists only posts the viewer may see: hidden posts of the same audience, or public posts. Ranking is its own. It honors each author's public `app.bsky.actor.contentVisibilityDeclaration`, as any generator would.
-- The client hydrates the posts by URI: community posts with `tools.umbrae.community.getRecords` at the community's app, others through its serving app.
+- The client hydrates the posts by URI: group and followers posts with `tools.umbrae.space.getRecords` at its serving app, everyone posts with `tools.umbrae.space.getRecords` at the space's `managingApp`, and community posts with `tools.umbrae.community.getRecords` at the community's app.
 
 **Known limit:** calling a generator shows the viewer's DID, and that it can see the generator record, to the service the authority named. That's the authority's choice, as admitting any app is.
 

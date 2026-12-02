@@ -1,4 +1,13 @@
 //! Checking synced records against the Umbrae lexicons.
+//!
+//! A record that fails is dropped, never served. Since 0.11.0 that includes
+//! a `tools.umbrae.post` replying to a public post, in any
+//! `tools.umbrae.space` space (a private account's own replies, in its
+//! private space, still validate). A reader upgrading to 0.11.0 runs its held
+//! records through these checks again before serving, and drops what now
+//! fails: a dropped post counts as never seen, its kept derived root goes
+//! with it, and every kept root naming a public record is discarded and
+//! derived again (`umbrae::app::derive_root`), parent before child.
 
 use std::collections::BTreeMap;
 use umbrae_core::drisl::Value;

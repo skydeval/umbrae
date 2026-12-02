@@ -1,0 +1,64 @@
+{
+  "lexicon": 1,
+  "id": "tools.umbrae.space.listSpaces",
+  "defs": {
+    "main": {
+      "type": "query",
+      "description": "The spaces this app serves the caller now, ordered by space URI: groups and followers spaces where the caller is a member or the authority, and the caller's own only-me and everyone spaces when the app serves them. Someone else's everyone space isn't listed; a client reaches one by its URI. Nothing says who handed a space to the app, though a group listed here tells a member that some member uses this app. Served and authenticated as tools.umbrae.space.getTimeline.",
+      "parameters": {
+        "type": "params",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "knownValues": [
+              "group",
+              "followers",
+              "onlyMe",
+              "everyone"
+            ],
+            "description": "Only spaces of this kind. A filter only narrows: an unknown kind gives an empty page."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 50,
+            "description": "Out of range is InvalidRequest, never clamped."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Opaque. A position only: everything is checked again, live, on every page. A malformed or unopenable cursor is InvalidRequest."
+          }
+        }
+      },
+      "output": {
+        "encoding": "application/json",
+        "schema": {
+          "type": "object",
+          "required": [
+            "spaces"
+          ],
+          "properties": {
+            "spaces": {
+              "type": "array",
+              "items": {
+                "type": "ref",
+                "ref": "tools.umbrae.space.defs#spaceView"
+              }
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Present on a full page (limit items), and on a short page only when the app stopped at its own work bound before filling it; that cursor is sealed. Otherwise a short page is the end."
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "name": "NotAdmitted",
+          "description": "The app doesn't serve this account."
+        }
+      ]
+    }
+  }
+}

@@ -29,8 +29,7 @@
 //! client says so.
 //!
 //! A community app gets the profile through the delegation handoff,
-//! `tools.umbrae.space.putDelegations` ([`crate::handoff`]; the deprecated
-//! `tools.umbrae.community.registerProfile` wraps it), which
+//! `tools.umbrae.space.putDelegations` ([`crate::handoff`]), which
 //! the owner's client calls after every write to the profile space, at
 //! every community app named in the audiences before or after the write,
 //! and again after rejoining. A profile space limited by `allowedApps`
