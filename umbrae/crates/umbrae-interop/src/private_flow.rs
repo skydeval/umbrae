@@ -2303,8 +2303,9 @@ pub(crate) fn run(
         (a1, w3, &pref),
     )?;
 
-    // ---- A public record naming the private URI: the PDS can't stop it,
-    // and a client's leak check refuses to write one.
+    // ---- A public record naming the private URI: the reference PDS can't
+    // stop it, and a client's leak check refuses to write one. Aurora-Locus
+    // refuses it at the PDS (`LOCUS_DIFFERENCES`).
     let public_reply = json!({ "$type": BSKY_POST, "text": "public reply to a private post", "createdAt": CREATED, "reply": { "root": pref, "parent": pref } });
     let pr = pds.post(
         "com.atproto.repo.createRecord",
@@ -2314,10 +2315,14 @@ pub(crate) fn run(
     let leaks = crate::umbrae_flow::map(&public_reply)
         .map(|m| leaks_hidden(&umbrae_core::drisl::Value::Map(m)))
         .unwrap_or(false);
+    let host_ok = match crate::answer_for(crate::PUBLIC_AT_SPACE) {
+        "refused" => pr.status == 400 && pr.error_name() == "InvalidRequest",
+        _ => pr.status == 200,
+    };
     report.check(
-        "private: the public repo accepts a public reply naming an at:space URI (it can't be prevented), and leaks_hidden flags it",
-        if pr.status == 200 && leaks {
-            Ok("accepted; flagged".into())
+        "private: a public reply naming an at:space URI is accepted by the public repo (refused by Aurora-Locus), and leaks_hidden flags it",
+        if host_ok && leaks {
+            Ok(format!("{}; flagged", crate::answer_for(crate::PUBLIC_AT_SPACE)))
         } else {
             Err(format!("{} leaks {leaks}", show(&pr)))
         },

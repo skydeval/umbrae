@@ -5,8 +5,9 @@
 //! runs the reference PDS's spaces alpha image, and `PDS_IMPL=locus` an
 //! Aurora-Locus image.
 //! Where the two answer differently, [`DIFFERENCES`] says so, and
-//! [`ALPHA_DIFFERENCES`] where the alpha does; they're the only places an
-//! assertion forks. Aurora-Locus is held to the reference PDS's answers.
+//! [`ALPHA_DIFFERENCES`] where the alpha does, and [`LOCUS_DIFFERENCES`]
+//! where Aurora-Locus does; they're the only places an assertion forks.
+//! Aurora-Locus is otherwise held to the reference PDS's answers.
 //!
 //! It serves a mock PLC directory for the PDS, creates accounts, sets up a
 //! memberspace with a member who writes, and then syncs that member's repo
@@ -104,6 +105,12 @@ const ALPHA_DIFFERENCES: &[(&str, &str, &str)] = &[
     (IMPORT_MEMBERS, "dropped", "kept"),
 ];
 
+/// Where Aurora-Locus (`PDS_IMPL=locus`) answers differently from the
+/// reference PDS, as `(where, reference, Aurora-Locus)`. Checks that use
+/// [`answer_for`] expect Aurora-Locus's answer from it.
+const LOCUS_DIFFERENCES: &[(&str, &str, &str)] = &[(PUBLIC_AT_SPACE, "accepted", "refused")];
+
+const PUBLIC_AT_SPACE: &str = "a public record naming an at:space URI in an at-uri field";
 const TAKEDOWN_NOTIFY: &str = "notifications while a space's authority is taken down at the host";
 const IMPORT_MEMBERS: &str = "member records in an archive given to importRepo";
 
@@ -111,9 +118,9 @@ const IMPORT_MEMBERS: &str = "member records in an archive given to importRepo";
 ///
 /// Against Aurora-Locus it's strict: `got` must be the reference PDS's
 /// answer, `want` or the reference side of a [`DIFFERENCES`] row whose
-/// atproto-pds side is `want`. atproto-pds's answers don't count. (No
-/// Aurora-Locus difference is documented; one would get its own table, as
-/// the alpha's has.)
+/// atproto-pds side is `want`. atproto-pds's answers don't count. Its own
+/// documented differences are in [`LOCUS_DIFFERENCES`], read through
+/// [`answer_for`].
 fn same_answer(want: &str, got: &str) -> bool {
     if got == want {
         return true;
@@ -140,12 +147,15 @@ fn answer_for(row: &str) -> &'static str {
     };
     let reference = find(DIFFERENCES)
         .or_else(|| find(ALPHA_DIFFERENCES))
+        .or_else(|| find(LOCUS_DIFFERENCES))
         .map(|(_, r, _)| *r)
         .unwrap_or_else(|| panic!("{row} is not a listed difference"));
     let table = if crates_pds() {
         DIFFERENCES
     } else if alpha_pds() {
         ALPHA_DIFFERENCES
+    } else if locus_pds() {
+        LOCUS_DIFFERENCES
     } else {
         return reference;
     };

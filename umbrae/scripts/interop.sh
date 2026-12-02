@@ -12,7 +12,7 @@
 # commit pinned there. PDS_IMPL=alpha runs the published
 # ghcr.io/bluesky-social/atproto:pds-spaces-alpha image; the harness checks
 # it as the reference PDS, apart from where the alpha answers differently.
-# PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-ab828c8
+# PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-98c40bf
 # unless LOCUS_IMAGE names another, set up unattended on first start; the
 # harness checks it as the reference PDS, strictly, apart from where it
 # answers differently.
@@ -56,7 +56,7 @@ crates)
 	IMAGE=atproto-pds:interop-$(printf '%.10s' "$pin")
 	;;
 locus)
-	IMAGE=${LOCUS_IMAGE:-aurora-locus:spaces-ab828c8}
+	IMAGE=${LOCUS_IMAGE:-aurora-locus:spaces-98c40bf}
 	;;
 *)
 	echo "PDS_IMPL must be reference, crates, alpha or locus"
@@ -169,13 +169,10 @@ if [ "$PDS_IMPL" = crates ]; then
 		"$IMAGE" >/dev/null || { cleanup; exit 1; }
 elif [ "$PDS_IMPL" = locus ]; then
 	# Plain HTTP on port 3000; its master key is made in /data on first
-	# start. It ignores PDS_DEV_MODE for a hostname it doesn't count as
-	# local, so: no crawlers (it would ask bsky.network), and no SSRF
-	# protection, so it can fetch client metadata from the client host on
-	# this private network.
+	# start. PDS_DEV_MODE on a .test hostname turns off its default
+	# crawlers and its SSRF protection, so it fetches client metadata from
+	# the client host on this private network and never asks a relay.
 	docker run -d --name "$PDS" --network "$NET" --network-alias "$PDS_HOST" \
-		-e PDS_CRAWLERS= \
-		-e PDS_DISABLE_SSRF_PROTECTION=true \
 		-v "$tmp/ca.pem":/certs/ca.pem:ro \
 		-e SSL_CERT_FILE=/certs/ca.pem \
 		-e LOCUS_SETUP_AUTO=true \
