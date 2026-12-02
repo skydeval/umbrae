@@ -189,12 +189,31 @@ pub(crate) fn json_body(r: &Response) -> Result<serde_json::Value, SyncError> {
 /// Exchange a delegation for a credential bound to a fresh key of ours, at
 /// the space authority's PDS. The returned credential is verified: signed
 /// by the authority, for this space, bound to our key.
+///
+/// `now` is used to check the credential, so take it as late as you can.
+/// A `now` taken before the request can refuse a credential the host issued
+/// more than [`CLOCK_SKEW_SEC`](umbrae_core::tokens::CLOCK_SKEW_SEC) later,
+/// on a slow answer. Prefer [`authorize_with_clock`], which reads the time
+/// after the answer arrives.
 pub async fn authorize<T: Transport, D: Directory>(
     transport: &T,
     directory: &D,
     space: &SpaceRef,
     req: Authorize<'_>,
     now: i64,
+) -> Result<Credential, SyncError> {
+    authorize_with_clock(transport, directory, space, req, || now).await
+}
+
+/// [`authorize`], checking the credential against `clock()` read after the
+/// host's answer arrives, so a slow answer isn't refused for a future issue
+/// time. `clock` returns Unix seconds.
+pub async fn authorize_with_clock<T: Transport, D: Directory, C: Fn() -> i64>(
+    transport: &T,
+    directory: &D,
+    space: &SpaceRef,
+    req: Authorize<'_>,
+    clock: C,
 ) -> Result<Credential, SyncError> {
     let authority = directory.resolve(space.authority(), false).await?;
     let key = SigningKey::random(&mut OsRng);
@@ -220,6 +239,7 @@ pub async fn authorize<T: Transport, D: Directory>(
             body: Some(body),
         })
         .await?;
+    let now = clock();
     let j = json_body(&r)?;
     let token = j["credential"]
         .as_str()
@@ -241,7 +261,7 @@ pub async fn authorize<T: Transport, D: Directory>(
             .resolve(space.authority(), true)
             .await?
             .signing_key;
-        claims = tokens::verify(TokenKind::Credential, &token, now, &expect, |_, _| {
+        claims = tokens::verify(TokenKind::Credential, &token, clock(), &expect, |_, _| {
             fresh.clone()
         });
     }
@@ -331,5 +351,86 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(matches!(xrpc_error(&r("not json")), SyncError::Xrpc { .. }));
+    }
+
+    /// An authority host that issues a credential `delay` seconds after
+    /// the request was sent, as a slow answer does.
+    struct SlowHost {
+        signer: tokens::Signer,
+        clock: std::sync::atomic::AtomicI64,
+        delay: i64,
+    }
+
+    impl Transport for SlowHost {
+        async fn send(&self, req: Request) -> Result<Response, crate::transport::TransportError> {
+            use std::sync::atomic::Ordering;
+            let issued = self.clock.fetch_add(self.delay, Ordering::SeqCst) + self.delay;
+            let body = req.body.unwrap();
+            let space: SpaceRef = body["space"].as_str().unwrap().parse().unwrap();
+            let key = body["credentialKey"].as_str().unwrap();
+            let token =
+                tokens::create_space_credential(&space, key, &self.signer, issued, 3600).unwrap();
+            Ok(Response {
+                status: 200,
+                headers: vec![],
+                body: json!({ "credential": token }).to_string().into_bytes(),
+            })
+        }
+    }
+
+    impl Directory for SlowHost {
+        async fn resolve(
+            &self,
+            _: &str,
+            _: bool,
+        ) -> Result<crate::transport::Identity, crate::transport::ResolveError> {
+            Ok(crate::transport::Identity {
+                pds: "https://pds.example".into(),
+                signing_key: Some(self.signer.did_key()),
+                kem_key: None,
+                label_key: None,
+            })
+        }
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        loop {
+            if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_answer_is_checked_against_the_time_it_arrived() {
+        const T: i64 = 1_800_000_000;
+        let host = || SlowHost {
+            signer: tokens::Signer::P256(SigningKey::random(&mut OsRng)),
+            clock: T.into(),
+            delay: 30,
+        };
+        let space =
+            SpaceRef::new("did:example:alice", "tools.umbrae.space", "3mbbbbbbbbbb2").unwrap();
+        let req = Authorize {
+            delegation: "d",
+            attestation: None,
+            notify: None,
+        };
+
+        // Checked against the time before the request, the credential
+        // looks issued 30 s in the future.
+        let h = host();
+        assert_eq!(
+            block_on(authorize(&h, &h, &space, req, T)).unwrap_err(),
+            SyncError::Token(TokenError::BadJwt("space credential issued in the future"))
+        );
+
+        // Read after the answer arrives, it's fine.
+        let h = host();
+        let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
+        let cred = block_on(authorize_with_clock(&h, &h, &space, req, clock)).unwrap();
+        assert_eq!(cred.expires_at, T + 30 + 3600);
     }
 }

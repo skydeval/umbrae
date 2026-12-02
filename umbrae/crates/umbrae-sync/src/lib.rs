@@ -33,7 +33,7 @@ mod sync;
 mod transport;
 mod validate;
 
-pub use credential::{authorize, Authorize, Credential, Notify};
+pub use credential::{authorize, authorize_with_clock, Authorize, Credential, Notify};
 pub use error::{SyncError, XrpcName};
 pub use sync::{
     fetch_ops, fetch_repo, host_changed, list_records, list_writers, missing_space, sync_space,

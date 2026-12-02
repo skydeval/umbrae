@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.10.17] - 2026-12-02
+## [0.10.18] - 2026-12-02
+
+### Added
+- `umbrae_sync::authorize_with_clock`, which checks the credential against a time read after the host's answer arrives. With `authorize`, a `now` taken before the request refused a credential the host issued more than 5 seconds later, so a slow answer failed as "issued in the future". `authorize` is unchanged and says to pass the time as late as possible.
+
+### Changed
+- `tools.umbrae.community.registerBlocks`: on `BlocksNotFound` the app keeps a block list it already holds, so a spent token or a slow host never unblocks. It drops the list only when the host answers `SpaceDeleted`, which still unblocks a deleted block space everywhere (lexicon text, communities.md).
+
+## 0.10.17 - 2026-12-02
 
 The interop harness runs against the released atproto spaces beta: Bluesky's reference PDS at bluesky-social/atproto `209184efa72fe60e6374bed5a8e9ad07bf9e0838`. Every check passed on it as it did on the alpha; no Umbrae code needed a change.
 
@@ -552,5 +560,5 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.17...HEAD
-[0.10.17]: https://github.com/skydeval/umbrae/releases/tag/v0.10.17
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.10.18...HEAD
+[0.10.18]: https://github.com/skydeval/umbrae/compare/v0.10.17...v0.10.18

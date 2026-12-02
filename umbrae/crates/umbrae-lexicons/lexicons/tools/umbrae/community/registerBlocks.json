@@ -50,7 +50,7 @@
         },
         {
           "name": "BlocksNotFound",
-          "description": "The app couldn't sync the block space: none exists, or the token was refused. The app drops any block list it holds for the caller, so a deleted block space unblocks everywhere."
+          "description": "The app couldn't sync the block space: none exists, or the token was refused. The app keeps any block list it already holds for the caller, so a spent token or a slow host never unblocks; it drops the list only when the host answers SpaceDeleted, so a deleted block space unblocks everywhere."
         }
       ]
     }
