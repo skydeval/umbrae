@@ -296,7 +296,7 @@ fn js() -> BTreeMap<String, String> {
 }
 
 fn sources() -> Value {
-    json!({ "spacesAlpha": { "records": {
+    json!({ "referenceImage": { "records": {
         "com.example.thing": ["com/example/thing.defs.js", "com/example/dep.defs.js"],
         "org.other.rec": ["org/other/rec.defs.js"] } } })
 }
@@ -326,7 +326,7 @@ fn write_fixture(
         put(&format!("{k}.json"), &style(v));
     }
     for (k, v) in js {
-        put(&format!("spaces-alpha/{k}"), v);
+        put(&format!("reference-image/{k}"), v);
     }
     put("SOURCES.json", &style(sources));
     Fixture { dir }
@@ -458,7 +458,7 @@ fn line_endings_indentation_and_key_order_pass() {
     assert!(raw.contains("{\r\n    \""), "{raw}");
     assert_ne!(raw, two_space(&docs()["records/app.example.a"]));
     assert!(
-        std::fs::read_to_string(f.dir.join("spaces-alpha/com/example/thing.defs.js"))
+        std::fs::read_to_string(f.dir.join("reference-image/com/example/thing.defs.js"))
             .unwrap()
             .contains("\r\n")
     );
@@ -486,7 +486,7 @@ fn an_extra_upstream_record_fails() {
         "const $nsid = \"org.new.rec\";\n".into(),
     );
     let mut s = sources();
-    s["spacesAlpha"]["records"]["org.new.rec"] = json!(["org/new/rec.defs.js"]);
+    s["referenceImage"]["records"]["org.new.rec"] = json!(["org/new/rec.defs.js"]);
     let f = write_fixture(&docs(), &j, &s, two_space, false);
     let snap = Snapshot::load(&f.dir).unwrap();
     assert_eq!(

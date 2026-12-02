@@ -1,0 +1,11 @@
+{
+  "defs": {
+    "main": {
+      "description": "Space policy for personal data that only the space authority and authorized apps can read, such as bookmarks or drafts.",
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "id": "com.atproto.personalspace.policy",
+  "lexicon": 1
+}

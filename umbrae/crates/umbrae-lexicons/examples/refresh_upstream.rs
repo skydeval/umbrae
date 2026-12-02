@@ -15,7 +15,7 @@
 //!   relative `import … from "….defs.js"` lines are followed to their
 //!   closure.
 //! - `<out>`: the snapshot directory. `records/`, `defs/` and
-//!   `spaces-alpha/` are rewritten whole, so files nothing reaches any more
+//!   `reference-image/` are rewritten whole, so files nothing reaches any more
 //!   are gone, and `SOURCES.json` is written from these environment
 //!   variables: `ATPROTO_COMMIT`, `BSKY_COMMIT`, `IMAGE`, `IMAGE_REVISION`,
 //!   `IMAGE_DIGEST` and `REFRESHED`.
@@ -225,7 +225,7 @@ fn run() -> Result<(), String> {
     }
 
     // Write the snapshot whole.
-    for d in ["records", "defs", "spaces-alpha"] {
+    for d in ["records", "defs", "reference-image"] {
         let p = out.join(d);
         if p.exists() {
             std::fs::remove_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -245,15 +245,15 @@ fn run() -> Result<(), String> {
     }
     let r_files: BTreeSet<&String> = r_records.values().flatten().collect();
     for f in r_files {
-        let rel = format!("spaces-alpha/{f}");
+        let rel = format!("reference-image/{f}");
         write(&out.join(&rel), &r_text[f])?;
-        files.insert(rel, json!("spacesAlpha"));
+        files.insert(rel, json!("referenceImage"));
     }
     let sources = json!({
         "refreshed": env("REFRESHED"),
         "atproto": { "repo": "https://github.com/bluesky-social/atproto", "path": "lexicons", "commit": env("ATPROTO_COMMIT") },
         "bsky": { "repo": "https://github.com/bluesky-social/bsky", "path": "lexicons", "commit": env("BSKY_COMMIT") },
-        "spacesAlpha": {
+        "referenceImage": {
             "image": env("IMAGE"),
             "revision": env("IMAGE_REVISION"),
             "digest": env("IMAGE_DIGEST"),

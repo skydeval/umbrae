@@ -1,0 +1,28 @@
+{
+  "defs": {
+    "main": {
+      "description": "A published copy of a space's policy. Only authoritative in the space authority's repo.",
+      "key": "literal:self",
+      "record": {
+        "properties": {
+          "policy": {
+            "description": "PDSes must support all of the listed policies. Other space hosts may support only some of them, and any host may support policies beyond those listed.",
+            "refs": [
+              "com.atproto.personalspace.policy",
+              "com.atproto.memberspace.policy",
+              "com.atproto.managedspace.policy"
+            ],
+            "type": "union"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "com.atproto.space.policy",
+  "lexicon": 1
+}

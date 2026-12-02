@@ -4,22 +4,26 @@
 # from the workspace root, like ci.sh:
 #   sh scripts/refresh-upstream-lexicons.sh [atproto-ref] [bsky-ref]
 #
-# The refs default to main. It sparse-clones the lexicons/ directories of
-# bluesky-social/atproto and bluesky-social/bsky, copies
-# @atproto/pds/dist/lexicons/ out of the reference spaces PDS image with
-# docker create and docker cp (the spaces record types aren't on either
-# main, and the image carries only generated .defs.js files for them), and
-# runs the refresh_upstream example, which rewrites the snapshot and prints
-# the record types added, removed and changed.
+# The atproto ref defaults to the reference PDS pin, PIN in
+# scripts/build-reference-pds.sh, and the bsky ref to main. It sparse-clones
+# the lexicons/ directories of bluesky-social/atproto and
+# bluesky-social/bsky, copies @atproto/pds/dist/lexicons/ out of the
+# reference PDS image that script builds, with docker create and docker cp
+# (the image bundles third-party record types that aren't on either main,
+# as generated .defs.js files only), and runs the refresh_upstream example,
+# which rewrites the snapshot and prints the record types added, removed
+# and changed. The image must be built from the same atproto commit: to
+# move the atproto ref, move PIN and run build-reference-pds.sh first.
 #
 # Then review every changed record type, update parity.json (its fields,
 # the Umbrae side, and reviewed), and commit both together.
 set -eu
 
-ATPROTO_REF=${1:-main}
-BSKY_REF=${2:-main}
-IMAGE=ghcr.io/bluesky-social/atproto:pds-spaces-alpha
 here=$(cd "$(dirname "$0")/.." && pwd)
+PIN=$(sed -n 's/^PIN=//p' "$here/scripts/build-reference-pds.sh")
+ATPROTO_REF=${1:-$PIN}
+BSKY_REF=${2:-main}
+IMAGE=atproto-reference:beta-$(printf '%.10s' "$PIN")
 out="$here/crates/umbrae-lexicons/upstream"
 tmp=$(mktemp -d)
 box=
@@ -46,8 +50,13 @@ echo "$BSKY_COMMIT"
 
 echo "== $IMAGE"
 IMAGE_REVISION=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")
-IMAGE_DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | sed 's/.*@//')
+# A local build has no repo digest; its image ID identifies it.
+IMAGE_DIGEST=$(docker image inspect --format '{{.Id}}' "$IMAGE")
 echo "revision $IMAGE_REVISION, $IMAGE_DIGEST"
+[ "$IMAGE_REVISION" = "$ATPROTO_COMMIT" ] || {
+	echo "$IMAGE is built from $IMAGE_REVISION, not $ATPROTO_COMMIT"
+	exit 1
+}
 box=$(docker create "$IMAGE")
 lex=$(docker run --rm --entrypoint sh "$IMAGE" -c \
 	'find / -type d -path "*/@atproto/pds/dist/lexicons" 2>/dev/null | head -n 1')

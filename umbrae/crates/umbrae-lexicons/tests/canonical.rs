@@ -168,7 +168,7 @@ pub struct Snapshot {
     pub docs: BTreeMap<String, Value>,
     /// The ids of `records/` documents, which must all be record types.
     pub records: BTreeSet<String>,
-    /// `spaces-alpha/` files by path, LF-normalized.
+    /// `reference-image/` files by path, LF-normalized.
     pub r_files: BTreeMap<String, String>,
     /// The reference image's record types and their closure files, from
     /// `SOURCES.json`, the record's own file first.
@@ -242,10 +242,10 @@ impl Snapshot {
             }
         }
         let mut r_files = BTreeMap::new();
-        let r_root = dir.join("spaces-alpha");
+        let r_root = dir.join("reference-image");
         js_files(&r_root, &r_root, &mut r_files)?;
         let mut r_records = BTreeMap::new();
-        if let Some(m) = sources["spacesAlpha"]["records"].as_object() {
+        if let Some(m) = sources["referenceImage"]["records"].as_object() {
             for (nsid, files) in m {
                 let files = files
                     .as_array()

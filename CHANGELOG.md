@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Changed
+- Parity snapshot refreshed against the spaces beta: bluesky-social/atproto `209184efa72fe60e6374bed5a8e9ad07bf9e0838` and the reference PDS image built from it, replacing the spaces alpha (atproto `cfe729bd97`, `pds-spaces-alpha`). `com.atproto.space.policy` and `com.atproto.memberspace.member` now come from atproto's JSON lexicons instead of the image's generated files, with the same shape, so both stay covered as infrastructure with their `reviewed` hashes moved. No record type was added or removed. The image's files live in `upstream/reference-image/` under `referenceImage` in `SOURCES.json`. `scripts/refresh-upstream-lexicons.sh` defaults the atproto ref to the pin in `scripts/build-reference-pds.sh`, uses that image, and stops if the image was built from another commit (clients-and-apps.md).
 - Docs: an app may grandfather hidden replies to public posts that it held before upgrading to 0.11.0, by exact `(uri, cid)`. The list only shrinks, and every other record of that shape is refused (hidden-posts.md).
 
 ## [0.11.0] - 2026-12-02

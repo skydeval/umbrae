@@ -1,0 +1,24 @@
+{
+  "defs": {
+    "main": {
+      "description": "Space policy that delegates access decisions to an external app through checkAccess.",
+      "properties": {
+        "managingApp": {
+          "description": "The `did#serviceId` reference of the managing app.",
+          "type": "string"
+        },
+        "publishPolicy": {
+          "default": false,
+          "description": "Publish the policy as a com.atproto.space.policy record in the space.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "managingApp"
+      ],
+      "type": "object"
+    }
+  },
+  "id": "com.atproto.managedspace.policy",
+  "lexicon": 1
+}

@@ -214,14 +214,14 @@
       "umbrae": [
         { "nsid": "com.atproto.memberspace.member", "native": true, "infrastructure": true, "spaces": ["group", "followers", "profile"], "note": "written by the PDS in the authority's repo; Umbrae reads published member lists" }
       ],
-      "reviewed": "sha256:6f0808ae3a6680d8f77c66ddde3e4cc4acb2533f1ed53cd76ffb71eb0828bb0c"
+      "reviewed": "sha256:77596b64e36e0dec581bec1a6ebf3cbe4ad246e226ab2f27da4007b7ab59a2e1"
     },
     "com.atproto.space.policy": {
       "status": "covered",
       "umbrae": [
         { "nsid": "com.atproto.space.policy", "native": true, "infrastructure": true, "spaces": ["every space type"], "note": "written by the PDS in the authority's repo; Umbrae's policy checks read it" }
       ],
-      "reviewed": "sha256:ed29519361d9a49196066ecadfb3b116d0f93420e2877816ccb3144b189ee4f7"
+      "reviewed": "sha256:42fedcd6ddf7c846be466864cb2f0aeb98d242c1d6e435de326edde232699e6f"
     }
   },
   "outOfScope": {

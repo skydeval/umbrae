@@ -1,0 +1,40 @@
+{
+  "defs": {
+    "main": {
+      "description": "Space policy that grants access based on a member list.",
+      "properties": {
+        "allowedApps": {
+          "description": "If set, only these apps (by OAuth client ID) may read the space.",
+          "items": {
+            "format": "uri",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "publicRead": {
+          "default": false,
+          "description": "If true, anyone may read the space. Otherwise, only members with read access.",
+          "type": "boolean"
+        },
+        "publicWrite": {
+          "default": false,
+          "description": "If true, any account's writes are tracked in the writer set, except members without write access. Otherwise, only members with write access.",
+          "type": "boolean"
+        },
+        "publishMembers": {
+          "default": false,
+          "description": "Publish the member list as com.atproto.memberspace.member records in the space.",
+          "type": "boolean"
+        },
+        "publishPolicy": {
+          "default": false,
+          "description": "Publish the policy as a com.atproto.space.policy record in the space.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "id": "com.atproto.memberspace.policy",
+  "lexicon": 1
+}
