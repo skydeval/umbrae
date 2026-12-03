@@ -4,7 +4,7 @@
 //! `did:key:z{base58btc(multicodec || compressed point)}`, with the P-256
 //! public key multicodec `0x1200` (varint `80 24`).
 
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::PublicKey;
 use std::fmt;
 
@@ -37,7 +37,7 @@ impl std::error::Error for DidKeyError {}
 
 /// Format a P-256 public key as a `did:key`, compressed.
 pub fn format_p256(key: &PublicKey) -> String {
-    let point = key.to_encoded_point(true);
+    let point = key.to_sec1_point(true);
     let mut bytes = P256_CODEC.to_vec();
     bytes.extend_from_slice(point.as_bytes());
     format!("{PREFIX}{}", bs58::encode(bytes).into_string())
@@ -93,7 +93,7 @@ impl AnyKey {
             AnyKey::P256(pk) => {
                 use p256::ecdsa::signature::Verifier;
                 p256::ecdsa::Signature::from_slice(sig).is_ok_and(|sig| {
-                    sig.normalize_s().is_none()
+                    sig.normalize_s() == sig
                         && p256::ecdsa::VerifyingKey::from(pk)
                             .verify(msg, &sig)
                             .is_ok()
@@ -102,7 +102,7 @@ impl AnyKey {
             AnyKey::K256(pk) => {
                 use k256::ecdsa::signature::Verifier;
                 k256::ecdsa::Signature::from_slice(sig).is_ok_and(|sig| {
-                    sig.normalize_s().is_none()
+                    sig.normalize_s() == sig
                         && k256::ecdsa::VerifyingKey::from(pk)
                             .verify(msg, &sig)
                             .is_ok()
@@ -122,7 +122,7 @@ impl AnyKey {
             AnyKey::P256(pk) => {
                 use p256::ecdsa::signature::Verifier;
                 p256::ecdsa::Signature::from_slice(sig).is_ok_and(|sig| {
-                    let sig = sig.normalize_s().unwrap_or(sig);
+                    let sig = sig.normalize_s();
                     p256::ecdsa::VerifyingKey::from(pk)
                         .verify(msg, &sig)
                         .is_ok()
@@ -131,7 +131,7 @@ impl AnyKey {
             AnyKey::K256(pk) => {
                 use k256::ecdsa::signature::Verifier;
                 k256::ecdsa::Signature::from_slice(sig).is_ok_and(|sig| {
-                    let sig = sig.normalize_s().unwrap_or(sig);
+                    let sig = sig.normalize_s();
                     k256::ecdsa::VerifyingKey::from(pk)
                         .verify(msg, &sig)
                         .is_ok()
@@ -160,8 +160,8 @@ pub fn parse_any(did: &str) -> Result<AnyKey, DidKeyError> {
 
 /// Format a secp256k1 public key as a `did:key`, compressed.
 pub fn format_k256(key: &k256::PublicKey) -> String {
-    use k256::elliptic_curve::sec1::ToEncodedPoint as _;
-    let point = key.to_encoded_point(true);
+    use k256::elliptic_curve::sec1::ToSec1Point as _;
+    let point = key.to_sec1_point(true);
     let mut bytes = K256_CODEC.to_vec();
     bytes.extend_from_slice(point.as_bytes());
     format!("{PREFIX}{}", bs58::encode(bytes).into_string())
@@ -169,7 +169,7 @@ pub fn format_k256(key: &k256::PublicKey) -> String {
 
 /// The uncompressed SEC1 encoding (`04 || x || y`), as HPKE uses.
 pub fn uncompressed(key: &PublicKey) -> [u8; 65] {
-    let point = key.to_encoded_point(false);
+    let point = key.to_sec1_point(false);
     let mut out = [0u8; 65];
     out.copy_from_slice(point.as_bytes());
     out

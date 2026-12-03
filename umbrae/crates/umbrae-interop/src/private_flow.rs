@@ -28,7 +28,7 @@ use crate::{
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -491,7 +491,7 @@ fn app_sync(
     client: &Client,
     register: bool,
 ) -> Result<Synced, String> {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let mut body = json!({ "space": space.to_string(),
         "credentialKey": didkey::format_p256(&key.verifying_key().into()),
         "clientAttestation": client.attest(space.authority()) });
@@ -508,7 +508,7 @@ fn app_sync(
 
 fn own_delegation_sync(pds: &Pds, space: &SpaceRef, who: &Account) -> Result<Resp, String> {
     let token = crate::umbrae_flow::delegation(pds, &space.to_string(), who)?;
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     pds.post(
         "com.atproto.space.authorizeSpaceSync",
         &json!({ "space": space.to_string(),

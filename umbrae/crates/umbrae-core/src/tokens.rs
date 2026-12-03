@@ -22,7 +22,6 @@ use crate::didkey::{self, AnyKey};
 use crate::uri::{is_valid_did, SpaceRef};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use rand_core::{OsRng, RngCore};
 use serde_json::{json, Map, Value as Json};
 use std::fmt;
 
@@ -382,12 +381,12 @@ impl Signer {
             Signer::P256(k) => {
                 use p256::ecdsa::signature::Signer as _;
                 let sig: p256::ecdsa::Signature = k.sign(msg);
-                sig.normalize_s().unwrap_or(sig).to_bytes()
+                sig.normalize_s().to_bytes()
             }
             Signer::K256(k) => {
                 use k256::ecdsa::signature::Signer as _;
                 let sig: k256::ecdsa::Signature = k.sign(msg);
-                sig.normalize_s().unwrap_or(sig).to_bytes()
+                sig.normalize_s().to_bytes()
             }
         };
         let mut out = [0u8; 64];
@@ -398,7 +397,7 @@ impl Signer {
 
 fn random_jti() -> String {
     let mut b = [0u8; 16];
-    OsRng.fill_bytes(&mut b);
+    getrandom::fill(&mut b).expect("the system RNG is available");
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -508,6 +507,7 @@ pub fn credential_from_authorization(value: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p256::elliptic_curve::Generate as _;
 
     const NOW: i64 = 1_738_368_000;
     const SPACE: &str = "at:space/did:example:space/com.example.space/key";
@@ -517,15 +517,15 @@ mod tests {
     }
 
     fn p256_signer() -> Signer {
-        Signer::P256(p256::ecdsa::SigningKey::random(&mut OsRng))
+        Signer::P256(p256::ecdsa::SigningKey::generate())
     }
 
     fn k256_signer() -> Signer {
-        Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng))
+        Signer::K256(k256::ecdsa::SigningKey::generate())
     }
 
     fn bound_key() -> String {
-        didkey::format_p256(&p256::SecretKey::random(&mut OsRng).public_key())
+        didkey::format_p256(&p256::SecretKey::generate().public_key())
     }
 
     fn resolver(key: String) -> impl FnMut(&str, bool) -> Option<String> {
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn client_attestation_round_trip() {
-        let sk = p256::ecdsa::SigningKey::random(&mut OsRng);
+        let sk = p256::ecdsa::SigningKey::generate();
         let signer = Signer::P256(sk.clone());
         let cid = "https://app.example.com/client-metadata.json";
         let jwt = create_client_attestation(cid, "did:example:space", Some("key-1"), &signer, NOW);
@@ -606,7 +606,7 @@ mod tests {
         )
         .unwrap();
         // The key as the client's JWKS would publish it.
-        let pt = sk.verifying_key().to_encoded_point(false);
+        let pt = sk.verifying_key().to_sec1_point(false);
         let key = p256_from_jwk(
             &URL_SAFE_NO_PAD.encode(pt.x().unwrap()),
             &URL_SAFE_NO_PAD.encode(pt.y().unwrap()),
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn high_s_jwt_is_rejected() {
-        let sk = p256::ecdsa::SigningKey::random(&mut OsRng);
+        let sk = p256::ecdsa::SigningKey::generate();
         let signer = Signer::P256(sk.clone());
         let jwt = create_space_credential(&space(), &bound_key(), &signer, NOW, 600).unwrap();
         let parsed = parse(TokenKind::Credential, &jwt).unwrap();

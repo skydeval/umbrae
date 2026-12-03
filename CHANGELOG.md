@@ -6,17 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-03
+
+A minor release for a breaking dependency move: the elliptic-curve crates go from the RustCrypto 0.13 line to 0.14, which fixes RUSTSEC-2026-0387 (crypto-bigint 0.5.5, which the 0.13 line uses, branches on secret values in operations meant to be constant-time). The curve crates' types are part of the public API (`tokens::Signer`, `didkey::AnyKey`, `kem::decapsulate`, `httpsig`), so dependents move with them. Nothing changes on the wire: signatures, keys, `did:key`s, KEM shares and MACs are byte-for-byte as before.
+
 ### Added
 - `invite` notifications (`tools.umbrae.notification.listNotifications`) carry `communityName`, `role`, `inviteState` (`pending`, `joined`, `declined` or `withdrawn`) and `updatedAt`, and stay listed after the invitation is answered or withdrawn. They name the inviting moderator as `author` only when the moderator set `nameInviter` on `tools.umbrae.community.invite` (off by default); otherwise moderators are still never named to members.
 - `umbrae_sync::authorize_attested`: a space credential on the app's own client attestation, with no delegation, for an app that syncs a space on its own standing (a community's managing app, which the host asks through `checkAccess`). It sends `space`, `credentialKey`, `clientAttestation` and the optional `notify`, never `delegationToken`, and verifies the credential as `authorize_with_clock` does: the authority's signature (with a key refresh on a bad signature), the space, the issuer and the binding to our key, against the clock read after the answer. `authorize` and `authorize_with_clock` are unchanged and remain the way to sync with a reader's delegation.
 
 ### Changed
+- **Breaking:** `p256` and `k256` 0.13 → 0.14, with `ecdsa` 0.16 → 0.17, `elliptic-curve` 0.13 → 0.14, `signature` 2 → 3, `sha2` 0.10 → 0.11, `hmac` and `hkdf` 0.12 → 0.13 and `rand_core` 0.6 → 0.10. Public types from these crates (`p256::ecdsa::SigningKey` in `tokens::Signer`, `p256::PublicKey` and `k256::PublicKey` in `didkey`, `p256::SecretKey` in `kem`) are now the 0.14 ones. Keys are generated with the system RNG through `getrandom` 0.4 (`Generate::generate`), in place of `rand_core::OsRng`. Low-S signing and the low-S check on verification are unchanged.
 - Interop: the community app also syncs through `umbrae_sync::authorize_attested` and `sync_space`, on its attestation alone. The sync flow deletes a space it's registered for and checks that the host's `notifySpaceUpdate` notice parses as `spaceDeleted` (`com.atproto.space.notifySpaceUpdate#spaceDeleted`), not as an unknown kind, and that authorizing again answers `SpaceDeleted`. `registrationExpired` isn't checked: a registration lapses with its credential, ten minutes after authorizing, longer than a run.
 - Interop: `TWO_PDS=1` runs a second PDS (`PDS2_IMPL`, which may differ): an account and its spaces moved between hosts, blobs across the move, a group with a writer on another host, and a private account with a follower on another host. Docs: a known limit after a move, where members left on the old host aren't pushed to the new one until the old account is deleted (accounts.md).
 - Parity snapshot refreshed against the spaces beta: bluesky-social/atproto `209184efa72fe60e6374bed5a8e9ad07bf9e0838` and the reference PDS image built from it, replacing the spaces alpha (atproto `cfe729bd97`, `pds-spaces-alpha`). `com.atproto.space.policy` and `com.atproto.memberspace.member` now come from atproto's JSON lexicons instead of the image's generated files, with the same shape, so both stay covered as infrastructure with their `reviewed` hashes moved. No record type was added or removed. The image's files live in `upstream/reference-image/` under `referenceImage` in `SOURCES.json`. `scripts/refresh-upstream-lexicons.sh` defaults the atproto ref to the pin in `scripts/build-reference-pds.sh`, uses that image, and stops if the image was built from another commit (clients-and-apps.md).
 - Docs: an app may grandfather hidden replies to public posts that it held before upgrading to 0.11.0, by exact `(uri, cid)`. The list only shrinks, and every other record of that shape is refused (hidden-posts.md).
 
-## [0.11.0] - 2026-12-02
+### Security
+- RUSTSEC-2026-0387: crypto-bigint 0.5.5 is no longer in the tree. The 0.14 curve crates use crypto-bigint 0.7, so private-key operations (ECDH for MAC shares, credential, attestation and label signing) no longer go through its secret-dependent branches.
+
+## 0.11.0 - 2026-12-02
 
 A minor release: the app APIs (both parts) ship together, with changes to shipped behaviour. Breaking:
 - **No Umbrae reply under a public post.** In every `tools.umbrae.space` space (groups, followers, only-me, everyone and community spaces) a `tools.umbrae.post` whose `reply.parent` or `reply.root` is a public record fails validation, so readers drop it and no app serves it, records already held included. Clients quote the public post into the space instead. A private account's own replies to public posts, in its private space, stay allowed.
@@ -614,5 +622,5 @@ Spaces compatibility: Umbrae reads and writes the spec's in-space labels, honors
   - the public-leak guard.
 - The interop harness against the reference spaces PDS.
 
-[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.11.0...HEAD
-[0.11.0]: https://github.com/skydeval/umbrae/compare/v0.10.17...v0.11.0
+[Unreleased]: https://github.com/skydeval/umbrae/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/skydeval/umbrae/compare/v0.11.0...v0.12.0

@@ -22,7 +22,7 @@ use crate::httpsig::{
 };
 use crate::kem::Encapsulation;
 use crate::uri::SpaceRecordUri;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sfv::{DictSerializer, ListEntry};
 use sha2::Sha256;
 
@@ -267,8 +267,8 @@ mod tests {
     use super::*;
     use crate::kem;
     use crate::uri::SpaceRef;
+    use p256::elliptic_curve::Generate as _;
     use p256::SecretKey;
-    use rand_core::OsRng;
 
     const SPACE: &str = "at:space/did:example:space/app.bsky.group/test";
     const REV: &str = "3kbcq3p7ad422";
@@ -287,7 +287,7 @@ mod tests {
     /// A syncer's encapsulation against a fresh author key, and the host's
     /// view of the same request.
     fn setup(profile: MacProfile) -> (Encapsulation, MacRequest, [u8; 32]) {
-        let author = SecretKey::random(&mut OsRng);
+        let author = SecretKey::generate();
         let enc = kem::encapsulate(&didkey::format_p256(&author.public_key())).unwrap();
         let req = parse_mac_request(Some(&format_mac_request(profile, &enc.key_share)), profile)
             .unwrap()

@@ -1675,7 +1675,8 @@ fn communities(cx: &Cx, dir: &crate::plc::Directory, report: &mut Report) -> Res
         ]),
     );
     let auth_sync = |att: Option<String>| {
-        let key = p256::ecdsa::SigningKey::random(&mut rand_core::OsRng);
+        use p256::elliptic_curve::Generate as _;
+        let key = p256::ecdsa::SigningKey::generate();
         let mut body = json!({ "space": a_space.to_string(),
             "credentialKey": umbrae_core::didkey::format_p256(&key.verifying_key().into()) });
         if let Some(a) = att {

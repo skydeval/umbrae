@@ -50,7 +50,7 @@ mod two_pds_flow;
 mod umbrae_flow;
 
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::io::Read;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -636,7 +636,7 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
     );
 
     // A space credential bound to our own key.
-    let cred_key = SigningKey::random(&mut OsRng);
+    let cred_key = SigningKey::generate();
     let cred_kid = didkey::format_p256(&cred_key.verifying_key().into());
     let r = pds
         .post(
@@ -902,7 +902,7 @@ fn run(pds: &Pds, dir: &plc::Directory, report: &mut Report) -> Result<(), Strin
         "a credential read without Accept-Signature is refused",
         expect_refusal(&r, Some("InvalidSpaceMac")),
     );
-    let wrong_key = SigningKey::random(&mut OsRng);
+    let wrong_key = SigningKey::generate();
     let r = pds.get(
         "com.atproto.space.getLatestCommit",
         &[("space", &space_str), ("repo", &bob.did)],

@@ -902,6 +902,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p256::elliptic_curve::Generate as _;
 
     fn op(path: (&str, &str), cid: Option<Cid>, with_record: bool) -> Op {
         let uri =
@@ -979,8 +980,8 @@ mod tests {
         use super::super::*;
         use crate::transport::{Identity, ResolveError, Response, TransportError};
         use base64::engine::general_purpose::STANDARD;
+        use p256::elliptic_curve::Generate as _;
         use p256::SecretKey;
-        use rand_core::OsRng;
         use serde_json::json;
         use std::future::Future;
         use std::pin::pin;
@@ -1070,7 +1071,7 @@ mod tests {
         impl Host {
             pub fn new(rev: &'static str, records: Vec<(Vec<u8>, Cid)>) -> Self {
                 Host {
-                    kem: SecretKey::random(&mut OsRng),
+                    kem: SecretKey::generate(),
                     cached_kem: None,
                     rev,
                     records,
@@ -1337,7 +1338,7 @@ mod tests {
         let (other, _, _) = post("not y");
         let mut host = Host::new(R2, vec![(yb, y)]);
         host.cached_kem = Some(umbrae_core::didkey::format_p256(
-            &p256::SecretKey::random(&mut rand_core::OsRng).public_key(),
+            &p256::SecretKey::generate().public_key(),
         ));
         let (cursor, records) = block_on(fetch_repo(&host, &host, &cred(), REPO, 0)).unwrap();
         assert_eq!((cursor.rev.as_str(), records.len()), (R2, 1));

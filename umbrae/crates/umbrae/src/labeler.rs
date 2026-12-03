@@ -634,7 +634,7 @@ pub(crate) fn parse_datetime_ns(s: &str) -> Option<i128> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::OsRng;
+    use p256::elliptic_curve::Generate as _;
     use umbrae_core::cid::Cid;
     use umbrae_core::didkey;
 
@@ -744,8 +744,8 @@ mod tests {
     #[test]
     fn signatures() {
         for signer in [
-            Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng)),
-            Signer::P256(p256::ecdsa::SigningKey::random(&mut OsRng)),
+            Signer::K256(k256::ecdsa::SigningKey::generate()),
+            Signer::P256(p256::ecdsa::SigningKey::generate()),
         ] {
             let key = didkey::parse_any(&signer.did_key()).unwrap();
             let mut l = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
@@ -1282,7 +1282,7 @@ mod tests {
 
     #[test]
     fn the_audience_is_signed_when_set() {
-        let signer = Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng));
+        let signer = Signer::K256(k256::ecdsa::SigningKey::generate());
         let key = didkey::parse_any(&signer.did_key()).unwrap();
         let plain = label(POST_A, "spam", "2025-01-14T09:00:00.000Z");
         let mut restricted = plain.clone();
@@ -2092,8 +2092,8 @@ mod tests {
 
     #[test]
     fn retired_keys_verify_only_older_labels() {
-        let old = Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng));
-        let new = Signer::P256(p256::ecdsa::SigningKey::random(&mut OsRng));
+        let old = Signer::K256(k256::ecdsa::SigningKey::generate());
+        let new = Signer::P256(p256::ecdsa::SigningKey::generate());
         let policies = umbrae_lexicons::LabelerPolicies {
             label_values: vec![],
             policies: BTreeMap::new(),
@@ -2136,7 +2136,7 @@ mod tests {
             &keys
         ));
         // Neither key: no.
-        let other = Signer::K256(k256::ecdsa::SigningKey::random(&mut OsRng));
+        let other = Signer::K256(k256::ecdsa::SigningKey::generate());
         assert!(!verify_label_with(
             &signed("2025-01-14T08:00:00.000Z", &other),
             &keys

@@ -17,8 +17,7 @@
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use hkdf::Hkdf;
-use hmac::{Hmac, Mac};
-use rand_core::{OsRng, RngCore};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 /// The longest position a cursor carries, in bytes.
@@ -82,7 +81,7 @@ pub fn seal(secret: &[u8], caller: &str, method: &str, position: &[u8]) -> Optio
     }
     let (enc, mac) = keys(secret);
     let mut nonce = [0u8; NONCE];
-    OsRng.fill_bytes(&mut nonce);
+    getrandom::fill(&mut nonce).expect("the system RNG is available");
     let mut ct = position.to_vec();
     keystream(&enc, &nonce, &mut ct);
     let t = tag(&mac, caller, method, &nonce, &ct)

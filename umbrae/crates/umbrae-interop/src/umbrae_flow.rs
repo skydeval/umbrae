@@ -10,7 +10,7 @@
 use crate::{credential_headers, expect_refusal, lexjson, with_mac, Account, Pds, Report, Resp};
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use umbrae::access::{
@@ -106,7 +106,7 @@ pub(crate) fn sync(
     attestation: Option<&str>,
 ) -> Result<Synced, String> {
     let space_str = space.to_string();
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let kid = didkey::format_p256(&key.verifying_key().into());
     let token = delegation(pds, &space_str, via)?;
     let mut body = json!({ "space": space_str, "credentialKey": kid, "delegationToken": token });
@@ -509,7 +509,7 @@ pub(crate) fn run(
 
     // Carol can't sync the group at all.
     let token = delegation(pds, &space_str, carol)?;
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let r = pds.post(
         "com.atproto.space.authorizeSpaceSync",
         &json!({ "space": space_str, "credentialKey": didkey::format_p256(&key.verifying_key().into()), "delegationToken": token }),
@@ -657,7 +657,7 @@ pub(crate) fn lists(
     );
     // Carol, not subscribed, gets nothing.
     let token = delegation(pds, &space_str, carol)?;
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let r = pds.post(
         "com.atproto.space.authorizeSpaceSync",
         &json!({ "space": space_str, "credentialKey": didkey::format_p256(&key.verifying_key().into()), "delegationToken": token }),
@@ -1109,7 +1109,7 @@ impl umbrae::profile::AudienceSource for AdmitAll {
 
 /// `authorizeSpaceSync` with an optional delegation, for checking refusals.
 fn authorize_with(pds: &Pds, space: &str, token: Option<&str>) -> Result<Resp, String> {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let kid = didkey::format_p256(&key.verifying_key().into());
     let mut body = json!({ "space": space, "credentialKey": kid });
     if let Some(t) = token {
@@ -1412,7 +1412,7 @@ pub(crate) fn list_pictures(
         &vec![],
     )?;
     let carol_token = delegation(pds, &ls.to_string(), &carol)?;
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let carol_try = pds.post(
         "com.atproto.space.authorizeSpaceSync",
         &json!({ "space": ls.to_string(), "credentialKey": didkey::format_p256(&key.verifying_key().into()), "delegationToken": carol_token }),

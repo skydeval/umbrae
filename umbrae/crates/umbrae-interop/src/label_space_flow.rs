@@ -26,7 +26,7 @@ use crate::{create_account, expect_refusal, same_answer, Account, Pds, Report, R
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
@@ -266,7 +266,7 @@ fn app_sync(
     space: &SpaceRef,
     client: &Client,
 ) -> Result<Synced, String> {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let body = json!({ "space": space.to_string(),
         "credentialKey": didkey::format_p256(&key.verifying_key().into()),
         "clientAttestation": client.attest(space.authority()) });
@@ -739,7 +739,7 @@ fn everyone(
         "labels: everyone: the labeler can't read the space itself",
         expect_refusal(
             &{
-                let key = SigningKey::random(&mut OsRng);
+                let key = SigningKey::generate();
                 let token = delegation(pds, &space.to_string(), &lab)?;
                 pds.post(
                     "com.atproto.space.authorizeSpaceSync",

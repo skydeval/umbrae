@@ -16,6 +16,5 @@ umbrae-core.workspace = true
 umbrae-lexicons.workspace = true
 
 [dev-dependencies]
-k256 = { version = "0.13", features = ["ecdsa"] }
-p256 = { version = "0.13", features = ["ecdsa"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
+k256 = { version = "0.14", features = ["ecdsa", "getrandom"] }
+p256 = { version = "0.14", features = ["ecdsa", "getrandom"] }

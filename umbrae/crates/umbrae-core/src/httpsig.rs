@@ -382,14 +382,14 @@ pub fn verify_credential_use(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p256::elliptic_curve::Generate as _;
     use p256::SecretKey;
-    use rand_core::OsRng;
 
     const AUTHORIZATION: &str = "Atproto-Space-Credential credential";
     const AUDIENCE: &str = "did:example:repo";
 
     fn signer() -> (SigningKey, String) {
-        let sk = SecretKey::random(&mut OsRng);
+        let sk = SecretKey::generate();
         let kid = didkey::format_p256(&sk.public_key());
         (SigningKey::from(sk), kid)
     }

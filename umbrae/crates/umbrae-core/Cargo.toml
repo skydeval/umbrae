@@ -15,11 +15,11 @@ categories.workspace = true
 base64 = "0.22"
 blake3 = "1.5"
 bs58 = "0.5"
-hkdf = "0.12"
-hmac = "0.12"
-k256 = { version = "0.13", features = ["ecdsa"] }
-p256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
+getrandom = "0.4"
+hkdf = "0.13"
+hmac = "0.13"
+k256 = { version = "0.14", features = ["ecdsa", "getrandom"] }
+p256 = { version = "0.14", features = ["ecdsa", "ecdh", "getrandom"] }
 serde_json = "1"
 sfv = "0.14"
-sha2 = "0.10"
+sha2 = "0.11"

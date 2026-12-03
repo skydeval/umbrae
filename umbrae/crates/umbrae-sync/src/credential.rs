@@ -5,7 +5,7 @@ use crate::transport::{Directory, Method, Request, Response, Transport};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::fmt;
@@ -139,7 +139,7 @@ impl Credential {
         Credential {
             space,
             token: "test".into(),
-            key: SigningKey::random(&mut OsRng),
+            key: SigningKey::generate(),
             expires_at: i64::MAX,
             space_rev: None,
         }
@@ -268,7 +268,7 @@ async fn authorize_inner<T: Transport, D: Directory, C: Fn() -> i64>(
     clock: C,
 ) -> Result<Credential, SyncError> {
     let authority = directory.resolve(space.authority(), false).await?;
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let kid = didkey::format_p256(&key.verifying_key().into());
     let mut body = json!({
         "space": space.to_string(),
@@ -343,7 +343,7 @@ mod tests {
         let c = Credential {
             space,
             token: "secret-token".into(),
-            key: SigningKey::random(&mut OsRng),
+            key: SigningKey::generate(),
             expires_at: 1000,
             space_rev: Some("3mbaaaaaaaaa2".into()),
         };
@@ -469,7 +469,7 @@ mod tests {
     fn a_slow_answer_is_checked_against_the_time_it_arrived() {
         const T: i64 = 1_800_000_000;
         let host = || SlowHost {
-            signer: tokens::Signer::P256(SigningKey::random(&mut OsRng)),
+            signer: tokens::Signer::P256(SigningKey::generate()),
             clock: T.into(),
             delay: 30,
             bind_to: None,
@@ -502,7 +502,7 @@ mod tests {
     fn an_attested_authorization_sends_no_delegation_and_is_verified() {
         const T: i64 = 1_800_000_000;
         let host = |bind_to: Option<String>| SlowHost {
-            signer: tokens::Signer::P256(SigningKey::random(&mut OsRng)),
+            signer: tokens::Signer::P256(SigningKey::generate()),
             clock: T.into(),
             delay: 30,
             bind_to,
@@ -560,7 +560,7 @@ mod tests {
         assert!(body.get("notify").is_none() && body.get("delegationToken").is_none());
 
         // A credential bound to another key is refused.
-        let other = didkey::format_p256(&SigningKey::random(&mut OsRng).verifying_key().into());
+        let other = didkey::format_p256(&SigningKey::generate().verifying_key().into());
         let h = host(Some(other));
         let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
         assert_eq!(

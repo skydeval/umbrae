@@ -14,8 +14,8 @@
 
 use crate::didkey::{self, DidKeyError};
 use hkdf::Hkdf;
+use p256::elliptic_curve::Generate as _;
 use p256::{ecdh, PublicKey, SecretKey};
-use rand_core::OsRng;
 use sha2::Sha256;
 use std::fmt;
 
@@ -60,7 +60,7 @@ impl std::error::Error for KemError {}
 /// author's KEM key (a P-256 `did:key`).
 pub fn encapsulate(author_kem_key: &str) -> Result<Encapsulation, KemError> {
     let author = didkey::parse_p256(author_kem_key).map_err(KemError)?;
-    let ephemeral = SecretKey::random(&mut OsRng);
+    let ephemeral = SecretKey::generate();
     Ok(encapsulate_with(&ephemeral, &author, INFO))
 }
 
@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn both_sides_agree_with_fresh_shares() {
-        let author = SecretKey::random(&mut OsRng);
+        let author = SecretKey::generate();
         let kem = didkey::format_p256(&author.public_key());
         let a = encapsulate(&kem).unwrap();
         let b = encapsulate(&kem).unwrap();
@@ -196,7 +196,7 @@ mod tests {
         assert_ne!(a.shared_secret, b.shared_secret);
         assert_eq!(decapsulate(&author, &a.key_share).unwrap(), a.shared_secret);
         assert_eq!(decapsulate(&author, &b.key_share).unwrap(), b.shared_secret);
-        let other = SecretKey::random(&mut OsRng);
+        let other = SecretKey::generate();
         assert_ne!(decapsulate(&other, &a.key_share).unwrap(), a.shared_secret);
     }
 

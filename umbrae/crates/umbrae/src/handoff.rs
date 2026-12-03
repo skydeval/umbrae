@@ -284,6 +284,7 @@ mod tests {
         blocks_space, community_space, everyone_space, followers_space, group_space, only_me_space,
         private_space, profile_space,
     };
+    use p256::elliptic_curve::Generate as _;
     use umbrae_core::tokens::{create_delegation_token, Signer};
     use umbrae_lexicons::CommunityRef;
 
@@ -488,7 +489,7 @@ mod tests {
 
     #[test]
     fn tokens_are_pre_checked_against_the_caller_and_space() {
-        let signer = Signer::P256(p256::ecdsa::SigningKey::random(&mut rand_core::OsRng));
+        let signer = Signer::P256(p256::ecdsa::SigningKey::generate());
         let (b, p) = (blocks_space(ALICE).unwrap(), profile_space(ALICE).unwrap());
         let now = 1_733_100_000;
         let t = create_delegation_token(ALICE, &b, &signer, now);

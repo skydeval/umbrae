@@ -15,7 +15,7 @@ categories.workspace = true
 exclude = ["upstream/", "tests/", "examples/", "parity.json"]
 
 [dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 umbrae-core.workspace = true
 unicode-segmentation = "1.12"
 

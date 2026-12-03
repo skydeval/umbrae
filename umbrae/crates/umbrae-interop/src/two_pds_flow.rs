@@ -26,7 +26,7 @@ use crate::{
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
@@ -540,7 +540,7 @@ fn stand_in_sync(
     client: &Client,
     register: bool,
 ) -> Result<Synced, String> {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let mut body = json!({ "space": space.to_string(),
         "credentialKey": didkey::format_p256(&key.verifying_key().into()),
         "clientAttestation": client.attest(space.authority()) });
@@ -1010,7 +1010,7 @@ fn cross_private(app: &App<'_>, report: &mut Report) -> Result<(), String> {
     // Delegations minted by PDS2 get no credential at PDS1.
     let own = |who: &Account| -> Result<Resp, String> {
         let token = delegation(p2, &space_str, who)?;
-        let key = SigningKey::random(&mut OsRng);
+        let key = SigningKey::generate();
         p1.post(
             "com.atproto.space.authorizeSpaceSync",
             &json!({ "space": space_str,

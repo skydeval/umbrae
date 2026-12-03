@@ -11,7 +11,6 @@ use crate::error::SyncError;
 use crate::json;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use rand_core::{OsRng, RngCore};
 use serde_json::{json, Value};
 use std::fmt;
 use umbrae_core::uri::SpaceRef;
@@ -30,7 +29,7 @@ const MAX_TOKEN: usize = 512;
 /// A fresh registration token: 32 random bytes, base64url.
 pub fn new_token() -> String {
     let mut b = [0u8; 32];
-    OsRng.fill_bytes(&mut b);
+    getrandom::fill(&mut b).expect("the system RNG is available");
     URL_SAFE_NO_PAD.encode(b)
 }
 

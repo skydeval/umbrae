@@ -27,7 +27,7 @@ use crate::{create_account, expect_refusal, Account, Pds, Report, Resp};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use p256::ecdsa::SigningKey;
-use rand_core::OsRng;
+use p256::elliptic_curve::Generate as _;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -277,7 +277,7 @@ fn app_authorize(
     attestation: Option<&str>,
     register: bool,
 ) -> Result<(Resp, SigningKey), String> {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let mut body = json!({ "space": space.to_string(),
         "credentialKey": didkey::format_p256(&key.verifying_key().into()) });
     if let Some(a) = attestation {
@@ -554,7 +554,7 @@ fn authorize_handed(
     space: &SpaceRef,
     token: &str,
 ) -> DelegationStatus {
-    let key = SigningKey::random(&mut OsRng);
+    let key = SigningKey::generate();
     let body = json!({ "space": space.to_string(),
         "credentialKey": didkey::format_p256(&key.verifying_key().into()),
         "delegationToken": token, "clientAttestation": client.attest(space.authority()) });
