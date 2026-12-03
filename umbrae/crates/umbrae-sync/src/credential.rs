@@ -194,7 +194,8 @@ pub(crate) fn json_body(r: &Response) -> Result<serde_json::Value, SyncError> {
 /// A `now` taken before the request can refuse a credential the host issued
 /// more than [`CLOCK_SKEW_SEC`](umbrae_core::tokens::CLOCK_SKEW_SEC) later,
 /// on a slow answer. Prefer [`authorize_with_clock`], which reads the time
-/// after the answer arrives.
+/// after the answer arrives. An app syncing on its own attestation, with no
+/// reader's delegation, uses [`authorize_attested`].
 pub async fn authorize<T: Transport, D: Directory>(
     transport: &T,
     directory: &D,
@@ -215,18 +216,71 @@ pub async fn authorize_with_clock<T: Transport, D: Directory, C: Fn() -> i64>(
     req: Authorize<'_>,
     clock: C,
 ) -> Result<Credential, SyncError> {
+    authorize_inner(
+        transport,
+        directory,
+        space,
+        Some(req.delegation),
+        req.attestation,
+        req.notify,
+        clock,
+    )
+    .await
+}
+
+/// Get a credential on the app's own client attestation, with no
+/// delegation: for an app that syncs a space on its own standing, such as
+/// the managing app of a managed (community) space, where the host asks
+/// the app (`checkAccess`) and no reader is involved. The credential is
+/// verified as [`authorize_with_clock`] verifies it, against `clock()` read
+/// after the answer.
+///
+/// Use [`authorize_with_clock`] when reading on a reader's behalf, with
+/// their delegation; use this when the app's attestation alone is what the
+/// space admits.
+pub async fn authorize_attested<T: Transport, D: Directory, C: Fn() -> i64>(
+    transport: &T,
+    directory: &D,
+    space: &SpaceRef,
+    attestation: &str,
+    notify: Option<&Notify>,
+    clock: C,
+) -> Result<Credential, SyncError> {
+    authorize_inner(
+        transport,
+        directory,
+        space,
+        None,
+        Some(attestation),
+        notify,
+        clock,
+    )
+    .await
+}
+
+async fn authorize_inner<T: Transport, D: Directory, C: Fn() -> i64>(
+    transport: &T,
+    directory: &D,
+    space: &SpaceRef,
+    delegation: Option<&str>,
+    attestation: Option<&str>,
+    notify: Option<&Notify>,
+    clock: C,
+) -> Result<Credential, SyncError> {
     let authority = directory.resolve(space.authority(), false).await?;
     let key = SigningKey::random(&mut OsRng);
     let kid = didkey::format_p256(&key.verifying_key().into());
     let mut body = json!({
         "space": space.to_string(),
         "credentialKey": kid,
-        "delegationToken": req.delegation,
     });
-    if let Some(a) = req.attestation {
+    if let Some(d) = delegation {
+        body["delegationToken"] = json!(d);
+    }
+    if let Some(a) = attestation {
         body["clientAttestation"] = json!(a);
     }
-    if let Some(n) = req.notify {
+    if let Some(n) = notify {
         body["notify"] = json!({ "endpoint": n.endpoint, "token": n.token });
     }
     let r = transport
@@ -354,11 +408,15 @@ mod tests {
     }
 
     /// An authority host that issues a credential `delay` seconds after
-    /// the request was sent, as a slow answer does.
+    /// the request was sent, as a slow answer does. It keeps the last
+    /// request body, and binds the credential to `bind_to` when set, in
+    /// place of the key asked for.
     struct SlowHost {
         signer: tokens::Signer,
         clock: std::sync::atomic::AtomicI64,
         delay: i64,
+        bind_to: Option<String>,
+        body: std::sync::Mutex<Option<serde_json::Value>>,
     }
 
     impl Transport for SlowHost {
@@ -367,9 +425,13 @@ mod tests {
             let issued = self.clock.fetch_add(self.delay, Ordering::SeqCst) + self.delay;
             let body = req.body.unwrap();
             let space: SpaceRef = body["space"].as_str().unwrap().parse().unwrap();
-            let key = body["credentialKey"].as_str().unwrap();
+            let key = self
+                .bind_to
+                .clone()
+                .unwrap_or_else(|| body["credentialKey"].as_str().unwrap().to_owned());
             let token =
-                tokens::create_space_credential(&space, key, &self.signer, issued, 3600).unwrap();
+                tokens::create_space_credential(&space, &key, &self.signer, issued, 3600).unwrap();
+            *self.body.lock().unwrap() = Some(body);
             Ok(Response {
                 status: 200,
                 headers: vec![],
@@ -410,6 +472,8 @@ mod tests {
             signer: tokens::Signer::P256(SigningKey::random(&mut OsRng)),
             clock: T.into(),
             delay: 30,
+            bind_to: None,
+            body: Default::default(),
         };
         let space =
             SpaceRef::new("did:example:alice", "tools.umbrae.space", "3mbbbbbbbbbb2").unwrap();
@@ -432,5 +496,84 @@ mod tests {
         let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
         let cred = block_on(authorize_with_clock(&h, &h, &space, req, clock)).unwrap();
         assert_eq!(cred.expires_at, T + 30 + 3600);
+    }
+
+    #[test]
+    fn an_attested_authorization_sends_no_delegation_and_is_verified() {
+        const T: i64 = 1_800_000_000;
+        let host = |bind_to: Option<String>| SlowHost {
+            signer: tokens::Signer::P256(SigningKey::random(&mut OsRng)),
+            clock: T.into(),
+            delay: 30,
+            bind_to,
+            body: Default::default(),
+        };
+        let space =
+            SpaceRef::new("did:example:alice", "tools.umbrae.space", "3mbbbbbbbbbb2").unwrap();
+        let n = Notify {
+            endpoint: "https://app.example".into(),
+            token: "registration".into(),
+        };
+
+        // The request carries the attestation and the registration, and no
+        // delegation; the credential comes back verified.
+        let h = host(None);
+        let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
+        let cred = block_on(authorize_attested(
+            &h,
+            &h,
+            &space,
+            "attestation",
+            Some(&n),
+            clock,
+        ))
+        .unwrap();
+        let body = h.body.lock().unwrap().take().unwrap();
+        let obj = body.as_object().unwrap();
+        assert!(!obj.contains_key("delegationToken"), "{body}");
+        assert_eq!(body["clientAttestation"], "attestation");
+        assert_eq!(
+            body["notify"],
+            json!({ "endpoint": "https://app.example", "token": "registration" })
+        );
+        assert_eq!(body["space"], space.to_string());
+        assert_eq!(cred.space(), &space);
+        assert_eq!(cred.expires_at(), T + 30 + 3600);
+        assert_eq!(
+            body["credentialKey"],
+            didkey::format_p256(&cred.key.verifying_key().into())
+        );
+
+        // Without a registration, none is sent.
+        let h = host(None);
+        let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
+        block_on(authorize_attested(
+            &h,
+            &h,
+            &space,
+            "attestation",
+            None,
+            clock,
+        ))
+        .unwrap();
+        let body = h.body.lock().unwrap().take().unwrap();
+        assert!(body.get("notify").is_none() && body.get("delegationToken").is_none());
+
+        // A credential bound to another key is refused.
+        let other = didkey::format_p256(&SigningKey::random(&mut OsRng).verifying_key().into());
+        let h = host(Some(other));
+        let clock = || h.clock.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            block_on(authorize_attested(
+                &h,
+                &h,
+                &space,
+                "attestation",
+                None,
+                clock
+            ))
+            .unwrap_err(),
+            SyncError::CredentialMismatch
+        );
     }
 }

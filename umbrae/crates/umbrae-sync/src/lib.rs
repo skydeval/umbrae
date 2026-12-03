@@ -8,8 +8,11 @@
 //! record content, URIs, DIDs or tokens.
 //!
 //! The usual loop for one space:
-//! 1. [`authorize`] with a reader's delegation (plus a client attestation
-//!    when the space limits apps, and a [`Notify`] registration).
+//! 1. [`authorize_with_clock`] (or [`authorize`]) with a reader's
+//!    delegation, plus a client attestation when the space limits apps, and
+//!    a [`Notify`] registration. An app that syncs a space on its own
+//!    standing, with no reader, as a community's managing app does, uses
+//!    [`authorize_attested`] with its client attestation alone.
 //! 2. [`sync_space`] from a [`SpaceCursor`] (empty the first time), with a
 //!    lookup of the CIDs held for each record. It returns what changed per
 //!    repo and the new cursor; persist the cursor with the records.
@@ -33,7 +36,9 @@ mod sync;
 mod transport;
 mod validate;
 
-pub use credential::{authorize, authorize_with_clock, Authorize, Credential, Notify};
+pub use credential::{
+    authorize, authorize_attested, authorize_with_clock, Authorize, Credential, Notify,
+};
 pub use error::{SyncError, XrpcName};
 pub use sync::{
     fetch_ops, fetch_repo, handoff_status, host_changed, list_records, list_writers, missing_space,

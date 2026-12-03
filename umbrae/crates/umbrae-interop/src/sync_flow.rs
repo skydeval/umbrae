@@ -4,8 +4,15 @@
 //! `notifySpaceUpdate` when a member posts, sync incrementally from the
 //! restored cursor, and see a removed member leave the writer set. Then an
 //! only-me space with a bookmark, readable by its owner alone, and the
-//! owner's notification choice there. Last, a group whose owner is taken
-//! down at the host and restored.
+//! owner's notification choice there. Then a group deleted while we're
+//! registered for it: the host's `spaceDeleted` notice parses as such, and
+//! authorizing again answers `SpaceDeleted`. Last, a group whose owner is
+//! taken down at the host and restored.
+//!
+//! The other host notice, `registrationExpired`, isn't checked: the
+//! reference PDS sends it on the first update after a registration lapses,
+//! and a registration lapses with its credential, ten minutes after
+//! authorizing, a wait the run can't afford.
 
 use crate::umbrae_flow::delegation;
 use crate::{Account, Pds, Report};
@@ -115,6 +122,8 @@ struct Inbox {
     confirmed: usize,
     refused: usize,
     notifications: Vec<Notification>,
+    /// Each recorded notification's space and update `$type`, as sent.
+    types: Vec<(String, String)>,
 }
 
 /// The notification endpoint: confirms registrations carrying our token,
@@ -163,6 +172,11 @@ fn serve_notifications(inbox: Arc<Mutex<Inbox>>) {
             } else if path == format!("/xrpc/{}", notify::NOTIFY_NSID) {
                 match notify::parse_notification(&body) {
                     Ok(n) if notify::token_matches(&expected, &n.token) => {
+                        let sent = serde_json::from_slice::<Value>(&body)
+                            .ok()
+                            .and_then(|v| v["update"]["$type"].as_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        ib.types.push((n.space.to_string(), sent));
                         ib.notifications.push(n);
                         (200, json!({}))
                     }
@@ -685,7 +699,106 @@ pub(crate) fn run(
     );
 
     notification_prefs(pds, report, &transport, &directory, alice, bob, &me, &space)?;
+    space_deleted(pds, report, &transport, &directory, &inbox, &reg, alice)?;
     authority_takedown(pds, report, &transport, &directory, &inbox, &reg)
+}
+
+/// A group deleted while we're registered for it: the host sends
+/// `notifySpaceUpdate#spaceDeleted`, which `umbrae-sync` must parse as
+/// [`Update::SpaceDeleted`], not [`Update::Unknown`]; authorizing again, as
+/// an app confirms a deletion, answers `SpaceDeleted`.
+fn space_deleted(
+    pds: &Pds,
+    report: &mut Report,
+    transport: &Blocking<'_>,
+    directory: &Plc<'_>,
+    inbox: &Arc<Mutex<Inbox>>,
+    reg: &Notify,
+    alice: &Account,
+) -> Result<(), String> {
+    let skey = "3mbbbbbbbbbd2";
+    let space = group_space(&alice.did, skey).map_err(|e| e.to_string())?;
+    let space_str = space.to_string();
+    let mut policy = json!({ "$type": "com.atproto.memberspace.policy" });
+    for (k, v) in group_policy(None).to_map() {
+        if let D::Bool(b) = v {
+            policy[k] = json!(b);
+        }
+    }
+    pds.post(
+        "com.atproto.space.createSpace",
+        &json!({ "spaceType": SPACE_TYPE, "skey": skey, "policy": policy }),
+        &alice.auth(),
+    )?
+    .ok("createSpace deleted")?;
+    let d = delegation(pds, &space_str, alice)?;
+    block_on(authorize(
+        transport,
+        directory,
+        &space,
+        Authorize {
+            delegation: &d,
+            attestation: None,
+            notify: Some(reg),
+        },
+        crate::now(),
+    ))
+    .map_err(|e| e.to_string())?;
+    // Taken now, so the space is still there to delegate.
+    let later = delegation(pds, &space_str, alice)?;
+    pds.post(
+        "com.atproto.space.deleteSpace",
+        &json!({ "space": space_str }),
+        &alice.auth(),
+    )?
+    .ok("deleteSpace")?;
+    // Any notice for the space other than a repo's update.
+    let note = wait_for(inbox, |n| {
+        n.space == space
+            && !matches!(
+                n.update,
+                Update::RepoWrite { .. } | Update::RepoRemoved { .. }
+            )
+    });
+    let sent: Vec<String> = inbox
+        .lock()
+        .unwrap()
+        .types
+        .iter()
+        .filter(|(s, _)| s == &space_str)
+        .map(|(_, t)| t.clone())
+        .collect();
+    report.check(
+        "sync: deleting a space we're registered for sends a notifySpaceUpdate that umbrae-sync parses as spaceDeleted, not as an unknown kind",
+        match &note {
+            Some(n) if n.update == Update::SpaceDeleted => Ok(format!("{sent:?}")),
+            Some(n) => Err(format!("parsed {:?} from {sent:?}", n.update)),
+            None => Err(format!(
+                "no notification for the space; refused {}",
+                inbox.lock().unwrap().refused
+            )),
+        },
+    );
+    let again = block_on(authorize(
+        transport,
+        directory,
+        &space,
+        Authorize {
+            delegation: &later,
+            attestation: None,
+            notify: Some(reg),
+        },
+        crate::now(),
+    ));
+    report.check(
+        "sync: after the deletion, authorizing again (as an app confirms a spaceDeleted notice) answers SpaceDeleted",
+        match &again {
+            Err(e) if e.to_string().ends_with(" SpaceDeleted") => Ok(e.to_string()),
+            Err(e) => Err(e.to_string()),
+            Ok(_) => Err("a credential".into()),
+        },
+    );
+    Ok(())
 }
 
 /// A host takedown of a space's authority: the reference PDS suspends the

@@ -14,7 +14,7 @@
 # commit pinned there. PDS_IMPL=alpha runs the published
 # ghcr.io/bluesky-social/atproto:pds-spaces-alpha image; the harness checks
 # it as the reference PDS, apart from where the alpha answers differently.
-# PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-d812c1d
+# PDS_IMPL=locus runs an Aurora-Locus image, aurora-locus:spaces-9c35079
 # unless LOCUS_IMAGE names another, set up unattended on first start; the
 # harness checks it as the reference PDS, strictly, apart from where it
 # answers differently. PDS_IMPL=published runs the production PDS image,
@@ -75,7 +75,7 @@ image_of() {
 		printf 'atproto-pds:interop-%.10s\n' "$(sed -n 's/^PIN=//p' "$here/scripts/build-atproto-pds.sh")"
 		;;
 	locus)
-		echo "${LOCUS_IMAGE:-aurora-locus:spaces-d812c1d}"
+		echo "${LOCUS_IMAGE:-aurora-locus:spaces-9c35079}"
 		;;
 	published)
 		# ghcr.io/bluesky-social/pds:0.4 as of 2026-11-30.

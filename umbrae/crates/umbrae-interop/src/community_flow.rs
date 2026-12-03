@@ -58,7 +58,10 @@ use umbrae_lexicons::{
     community_skey, CommunityRef, Profile, Record, Target, AUDIENCE_COMMUNITY, BSKY_BLOCK, FEED,
     FEED_GENERATOR, LIKE, LIST, LISTITEM, LIST_SUBSCRIPTION, POST, PROFILE, REPOST, SELF_RKEY,
 };
-use umbrae_sync::{handoff_status, missing_space, MissingSpace, SyncError, XrpcName};
+use umbrae_sync::{
+    authorize_attested, handoff_status, missing_space, sync_space, MissingSpace, RepoChange,
+    SpaceCursor, SyncError, XrpcName,
+};
 
 /// The community's app, registered in the mock PLC.
 const APP_DID: &str = "did:plc:managerappaaaaaaaaaaaaaa";
@@ -307,6 +310,66 @@ fn app_sync(
         .unwrap_or_default()
         .to_owned();
     read_space(pds, dir, space, credential, key, Some(space.authority()))
+}
+
+/// The same sync through `umbrae-sync`: `authorize_attested` sends the
+/// app's attestation and no delegation, and verifies the credential the
+/// host issues on the app's word; `sync_space` reads the authority's repo
+/// with it.
+fn attested_sync(
+    pds: &Pds,
+    dir: &crate::plc::Directory,
+    report: &mut Report,
+    space: &SpaceRef,
+    client: &Client,
+    authority: &str,
+) {
+    let transport = crate::sync_flow::Blocking(&pds.agent);
+    let directory = crate::sync_flow::Plc { dir, pds: &pds.url };
+    let n = ncalls();
+    let cred = crate::sync_flow::block_on(authorize_attested(
+        &transport,
+        &directory,
+        space,
+        &client.attest(authority),
+        None,
+        crate::now,
+    ));
+    let c = calls_since(n);
+    let asked = matches!(c.as_slice(), [x] if x.repo.is_none()
+        && x.client_id.as_deref() == Some(client.id.as_str())
+        && x.answer == (true, false));
+    let store = crate::sync_flow::Store::new();
+    let synced = cred.as_ref().map_err(|e| e.to_string()).and_then(|cred| {
+        crate::sync_flow::block_on(sync_space(
+            &transport,
+            &directory,
+            cred,
+            &SpaceCursor::default(),
+            &crate::sync_flow::lookup(&store),
+            crate::now(),
+        ))
+        .map_err(|e| e.to_string())
+    });
+    let held = synced.as_ref().ok().and_then(|(_, changes)| {
+        changes.iter().find_map(|ch| match ch {
+            RepoChange::Replaced { repo, records } if repo == authority => Some(records.len()),
+            _ => None,
+        })
+    });
+    report.check(
+        "community: umbrae-sync's authorize_attested gets the app a verified credential on its attestation alone (no delegation), and sync_space reads the authority's repo with it",
+        match (&cred, held) {
+            (Ok(cr), Some(k)) if asked && cr.space() == space && k > 0 => {
+                Ok(format!("{k} record(s) in the authority's repo"))
+            }
+            _ => Err(format!(
+                "credential {:?}, sync {:?}, calls {c:?}",
+                cred.as_ref().map(|c| c.space().to_string()),
+                synced.as_ref().map(|(_, ch)| ch.len())
+            )),
+        },
+    );
 }
 
 /// The app's state for a space it holds: the published policy, the ref it
@@ -834,6 +897,7 @@ pub(crate) fn run(
             Err(format!("{held} record(s), bad {bad:?}, calls {c:?}"))
         },
     );
+    attested_sync(pds, dir, report, &a_space, &app_client, &alice.did);
     let (na, nb) = (notes_for(&a_space), notes_for(&b_space));
     created(
         write(
