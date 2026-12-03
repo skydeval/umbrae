@@ -36,7 +36,7 @@
 # harness is a client calling the app over XRPC (tools.umbrae.community.*,
 # private.*, notification.*, space.putDelegations) through its PDS session
 # with atproto-proxy, instead of the single-PDS flows. The image is
-# aurora-locus:umbrae-8a38ee3 unless LOCUS_IMAGE names another, run with
+# aurora-locus:umbrae-715b500 unless LOCUS_IMAGE names another, run with
 # LOCUS_UMBRAE_APP=true behind the TLS front end. The harness serves the
 # AppView stub the app reads the public graph from
 # (app.bsky.graph.getRelationships, did:web:CLIENT_HOST, at
@@ -124,7 +124,7 @@ image_of() {
 		;;
 	locus)
 		if [ -n "$APP_IMPL" ]; then
-			echo "${LOCUS_IMAGE:-aurora-locus:umbrae-8a38ee3}"
+			echo "${LOCUS_IMAGE:-aurora-locus:umbrae-715b500}"
 		else
 			echo "${LOCUS_IMAGE:-aurora-locus:spaces-9c35079}"
 		fi
