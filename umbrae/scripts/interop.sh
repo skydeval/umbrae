@@ -31,6 +31,30 @@
 # spaces migrating from the first PDS to the second. Both PDSes then sit
 # behind the TLS front end, as PDSes reach each other over HTTPS.
 #
+# APP_IMPL=locus (with PDS_IMPL=locus) is the app mode: Aurora-Locus is both
+# the PDS and the Umbrae app, did:web:pds.interop.test#umbrae_app, and the
+# harness is a client calling the app over XRPC (tools.umbrae.community.*,
+# private.*, notification.*, space.putDelegations) through its PDS session
+# with atproto-proxy, instead of the single-PDS flows. The image is
+# aurora-locus:umbrae-8a38ee3 unless LOCUS_IMAGE names another, run with
+# LOCUS_UMBRAE_APP=true behind the TLS front end. The harness serves the
+# AppView stub the app reads the public graph from
+# (app.bsky.graph.getRelationships, did:web:CLIENT_HOST, at
+# https://CLIENT_HOST), from a relationship table each scenario sets.
+# Communities and members are set up with the node's admin CLI: the harness
+# writes each command, one argument per line, as a request file in a
+# directory shared with this script, which runs it with docker exec (only
+# `umbrae ...` commands) and writes back its output and exit status.
+#
+#   APP_IMPL=locus PDS_IMPL=locus sh scripts/interop.sh
+#
+# INTEROP_PREFIX (default umbrae-interop) names everything a run makes in
+# Docker: the network, the containers, and the harness's cargo volumes.
+# Runs with different prefixes don't collide; their PDS logs are kept as
+# interop-PREFIX-pds.log (interop-pds.log for the default). Hostnames such as
+# pds.interop.test are network aliases inside each run's own network, so
+# they stay as they are.
+#
 # Everything runs on a private Docker network with no host ports. The PDS
 # resolves DIDs through a mock PLC directory inside the harness, never the
 # public one. OAuth client metadata (for client attestations) is served over
@@ -44,11 +68,28 @@ set -u
 PDS_IMPL=${PDS_IMPL:-reference}
 TWO_PDS=${TWO_PDS:-0}
 PDS2_IMPL=${PDS2_IMPL:-$PDS_IMPL}
-NET=umbrae-interop
-PDS=umbrae-interop-pds
-PDS2=umbrae-interop-pds2
-HARNESS=umbrae-interop-harness
-CLIENT=umbrae-interop-client
+APP_IMPL=${APP_IMPL:-}
+INTEROP_PREFIX=${INTEROP_PREFIX:-umbrae-interop}
+case "$INTEROP_PREFIX" in
+'' | *[!a-z0-9_.-]* | [!a-z0-9]*)
+	echo "INTEROP_PREFIX must be lowercase letters, digits, '_', '.' and '-', starting with a letter or digit"
+	exit 2
+	;;
+esac
+NET=$INTEROP_PREFIX
+PDS=$INTEROP_PREFIX-pds
+PDS2=$INTEROP_PREFIX-pds2
+HARNESS=$INTEROP_PREFIX-harness
+CLIENT=$INTEROP_PREFIX-client
+CARGO_VOLUME=$INTEROP_PREFIX-cargo
+TARGET_VOLUME=$INTEROP_PREFIX-target
+# The PDS logs: interop-pds.log for the default prefix, and
+# interop-PREFIX-pds.log otherwise.
+if [ "$INTEROP_PREFIX" = umbrae-interop ]; then
+	LOG_BASE=interop
+else
+	LOG_BASE=interop-$INTEROP_PREFIX
+fi
 RUST=rust:1.90-bookworm
 NGINX=nginx:1.27-alpine
 # The PDS wants a hostname with at least two segments; it gets one as a
@@ -58,9 +99,16 @@ PDS2_HOST=pds2.interop.test
 # The client host: OAuth client metadata and the stand-in apps. CLIENT_HOST
 # names another, for a PDS that refuses a client_id under .test.
 CLIENT_HOST=${CLIENT_HOST:-client.interop.test}
-BACKEND=umbrae-interop-pds-backend
-BACKEND2=umbrae-interop-pds2-backend
+BACKEND=$INTEROP_PREFIX-pds-backend
+BACKEND2=$INTEROP_PREFIX-pds2-backend
 here=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ -n "$APP_IMPL" ]; then
+	if [ "$APP_IMPL" != locus ] || [ "$PDS_IMPL" != locus ] || [ "$TWO_PDS" = 1 ]; then
+		echo "APP_IMPL must be locus, with PDS_IMPL=locus and without TWO_PDS"
+		exit 2
+	fi
+fi
 
 # The image for an implementation, or nothing for an unknown one.
 image_of() {
@@ -75,7 +123,11 @@ image_of() {
 		printf 'atproto-pds:interop-%.10s\n' "$(sed -n 's/^PIN=//p' "$here/scripts/build-atproto-pds.sh")"
 		;;
 	locus)
-		echo "${LOCUS_IMAGE:-aurora-locus:spaces-9c35079}"
+		if [ -n "$APP_IMPL" ]; then
+			echo "${LOCUS_IMAGE:-aurora-locus:umbrae-8a38ee3}"
+		else
+			echo "${LOCUS_IMAGE:-aurora-locus:spaces-9c35079}"
+		fi
 		;;
 	published)
 		# ghcr.io/bluesky-social/pds:0.4 as of 2026-11-30.
@@ -99,22 +151,53 @@ if [ "$TWO_PDS" = 1 ]; then
 fi
 
 # Whether a PDS of implementation $1 sits behind the TLS front end: always
-# with two PDSes, and atproto-pds always.
+# with two PDSes, atproto-pds always, and in the app mode, where the app's
+# did:web document and client metadata are fetched over HTTPS.
 fronted() {
-	[ "$TWO_PDS" = 1 ] || [ "$1" = crates ]
+	[ "$TWO_PDS" = 1 ] || [ "$1" = crates ] || [ -n "$APP_IMPL" ]
 }
 
 tmp=$(mktemp -d)
 # Read by the harness for the host takedown scenario; this run only.
 ADMIN_PW=$(openssl rand -hex 16)
+admin_pid=
 
 cleanup() {
+	[ -n "$admin_pid" ] && kill "$admin_pid" >/dev/null 2>&1
 	# -v: Aurora-Locus keeps its data, master key included, in a volume.
 	docker rm -fv "$PDS" "$PDS2" "$HARNESS" "$CLIENT" >/dev/null 2>&1
 	docker network rm "$NET" >/dev/null 2>&1
 	return 0
 }
 cleanup
+
+# The app mode's admin channel: the harness drops numbered request files,
+# one argument per line, in $tmp/ctl; each runs as `aurora-locus ARGS` in
+# the PDS container (only `umbrae ...`), its output goes to N.out and then
+# its exit status to N.status.
+admin_loop() {
+	while [ -d "$tmp/ctl" ]; do
+		for req in "$tmp"/ctl/*.req; do
+			[ -e "$req" ] || continue
+			id=${req%.req}
+			set --
+			while IFS= read -r arg; do
+				set -- "$@" "$arg"
+			done <"$req"
+			rm -f "$req"
+			if [ "${1:-}" = umbrae ]; then
+				docker exec "$PDS" aurora-locus "$@" >"$id.out" 2>&1
+				st=$?
+			else
+				echo "refused: only umbrae commands" >"$id.out"
+				st=2
+			fi
+			echo "$st" >"$id.st"
+			mv "$id.st" "$id.status"
+		done
+		sleep 0.2
+	done
+}
 
 # A CA for this run only, and a certificate for the client host (and, for
 # a PDS behind the front end, the PDS host).
@@ -248,10 +331,18 @@ run_pds() {
 			"$image" >/dev/null
 	elif [ "$impl" = locus ]; then
 		# Plain HTTP on port 3000; its master key is made in /data on first
-		# start. PDS_DEV_MODE on a .test hostname turns off its default
-		# crawlers and its SSRF protection, so it fetches client metadata from
-		# the client host on this private network and never asks a relay.
-		docker run -d --name "$name" --network "$NET" --network-alias "$net_alias" \
+		# start. PDS_DEV_MODE on a .test hostname turns off its SSRF
+		# protection, so it fetches client metadata from the client host on
+		# this private network. Its crawlers default to https://bsky.network
+		# even then, so PDS_CRAWLERS empties the list: it never asks a relay.
+		# In the app mode the Umbrae app is on, and reads the public graph
+		# from the harness's AppView stub, behind the TLS front end.
+		app_env=
+		if [ -n "$APP_IMPL" ]; then
+			app_env="-e LOCUS_UMBRAE_APP=true -e PDS_BSKY_APP_VIEW_URL=https://$CLIENT_HOST -e PDS_BSKY_APP_VIEW_DID=did:web:$CLIENT_HOST"
+		fi
+		# shellcheck disable=SC2086
+		docker run -d --name "$name" --network "$NET" --network-alias "$net_alias" $app_env \
 			-v "$tmp/ca.pem":/certs/ca.pem:ro \
 			-e SSL_CERT_FILE=/certs/ca.pem \
 			-e LOCUS_SETUP_AUTO=true \
@@ -260,6 +351,7 @@ run_pds() {
 			-e PDS_HOSTNAME="$host" \
 			-e PDS_SERVICE_HANDLE_DOMAINS=.test \
 			-e PDS_DEV_MODE=true \
+			-e PDS_CRAWLERS= \
 			-e PDS_INVITE_REQUIRED=false \
 			-e PDS_RATE_LIMITS_ENABLED=false \
 			-e PDS_DID_PLC_URL="http://$HARNESS:2582" \
@@ -306,31 +398,40 @@ if [ "$TWO_PDS" = 1 ]; then
 	which="$PDS_IMPL + $PDS2_IMPL"
 fi
 
+app_env=
+if [ -n "$APP_IMPL" ]; then
+	mkdir -m 777 "$tmp/ctl"
+	admin_loop &
+	admin_pid=$!
+	app_env="-e APP_IMPL=$APP_IMPL -e APP_REF=did:web:$PDS_HOST#umbrae_app -e ADMIN_DIR=/ctl -v $tmp/ctl:/ctl"
+	which="$which, app $APP_IMPL"
+fi
+
 echo "== harness ($which)"
 # shellcheck disable=SC2086
 docker run --rm --name "$HARNESS" --network "$NET" \
 	-v "$here":/w -w /w \
-	-v umbrae-interop-cargo:/usr/local/cargo/registry \
-	-v umbrae-interop-target:/w/target \
+	-v "$CARGO_VOLUME":/usr/local/cargo/registry \
+	-v "$TARGET_VOLUME":/w/target \
 	-v "$tmp/client":/client \
 	-e CLIENT_DIR=/client \
 	-e PDS_URL="http://$PDS_HOST:3000" \
 	-e PDS_IMPL="$PDS_IMPL" \
 	-e ADMIN_PW="$ADMIN_PW" \
 	-e CLIENT_HOST="$CLIENT_HOST" \
-	$two_env \
+	$two_env $app_env \
 	"$RUST" cargo run --locked -q -p umbrae-interop
 status=$?
 
-docker logs "$PDS" >"$here/interop-pds.log" 2>&1
-logs="interop-pds.log"
+docker logs "$PDS" >"$here/$LOG_BASE-pds.log" 2>&1
+logs="$LOG_BASE-pds.log"
 if [ "$TWO_PDS" = 1 ]; then
-	docker logs "$PDS2" >"$here/interop-pds2.log" 2>&1
-	logs="interop-pds.log, interop-pds2.log"
+	docker logs "$PDS2" >"$here/$LOG_BASE-pds2.log" 2>&1
+	logs="$LOG_BASE-pds.log, $LOG_BASE-pds2.log"
 fi
 cleanup
-# The harness wrote client metadata as root.
-docker run --rm -v "$tmp":/t "$NGINX" rm -rf /t/client >/dev/null 2>&1
+# The harness wrote client metadata (and admin requests) as root.
+docker run --rm -v "$tmp":/t "$NGINX" rm -rf /t/client /t/ctl >/dev/null 2>&1
 rm -rf "$tmp"
 echo "== interop ($which) exit $status (PDS log: $logs)"
 exit $status

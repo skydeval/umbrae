@@ -29,9 +29,14 @@
 //! sharing the mock PLC: `PDS_URL` of `PDS_IMPL` and `PDS2_URL` of
 //! `PDS2_IMPL`.
 //!
+//! With `APP_IMPL=locus` it runs `app_flow` instead: the PDS under test is
+//! also the Umbrae app (`APP_REF`), and the harness is a client calling it
+//! over XRPC.
+//!
 //! Run by `scripts/interop.sh`, which needs Docker; never against a public
 //! service.
 
+mod app_flow;
 mod community_flow;
 mod label_space_flow;
 mod labeler_flow;
@@ -419,7 +424,7 @@ fn create_account(pds: &Pds, name: &str) -> Result<Account, String> {
 }
 
 fn main() {
-    let url = std::env::var("PDS_URL").unwrap_or_else(|_| "http://umbrae-interop-pds:3000".into());
+    let url = std::env::var("PDS_URL").unwrap_or_else(|_| "http://pds.interop.test:3000".into());
     let bind = std::env::var("PLC_BIND").unwrap_or_else(|_| "0.0.0.0:2582".into());
     let dir = plc::Directory::default();
     dir.serve(&bind);
@@ -446,6 +451,8 @@ fn main() {
                 .build(),
         };
         two_pds_flow::run(&pds, &pds2, &dir, &mut report)
+    } else if std::env::var("APP_IMPL").is_ok_and(|v| !v.is_empty()) {
+        app_flow::run(&pds, &dir, &mut report)
     } else {
         run(&pds, &dir, &mut report)
     };
